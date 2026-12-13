@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { tokenStorage } from './tokenStorage';
+import { isMockMode, assertRealSessionSafe, mockSessionEpoch } from '../mocks/mockConfig';
 import type { GraphQLErrorCode } from '@/src/features/auth/types';
 
 interface GraphQLErrorItem {
@@ -102,14 +103,36 @@ export async function graphqlRequest<
 ): Promise<TData> {
   const { requiresAuth = false, skipUnauthenticatedHandler = false, cacheKey } = options;
 
+  if (isMockMode()) {
+    const requestEpoch = mockSessionEpoch();
+    const { mockGraphql, MockApiError } = await import('../mocks/mockApi');
+    try {
+      return (await mockGraphql(query, variables, requiresAuth, requestEpoch)) as TData;
+    } catch (error) {
+      if (error instanceof MockApiError) {
+        if (error.errorCode === 'UNAUTHENTICATED' && requiresAuth && !skipUnauthenticatedHandler) {
+          unauthenticatedHandler?.();
+        }
+        throw new GraphQLApiError(error.message, {
+          errorCode: error.errorCode,
+          httpStatus: error.httpStatus,
+          isNetworkError: error.isNetworkError,
+        });
+      }
+      throw error;
+    }
+  }
+
+  assertRealSessionSafe();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    Accept: 'application/json',
   };
 
   if (requiresAuth) {
     // Only the short-lived accessToken may ever be sent in Authorization; never send refreshToken.
     const accessToken = await tokenStorage.getAccessToken();
-    if (!accessToken) {
+    if (!accessToken || accessToken.startsWith('roommitra-dev-mock-')) {
       if (!skipUnauthenticatedHandler) {
         unauthenticatedHandler?.();
       }

@@ -1,0 +1,42 @@
+import type { UserProfile, CityInfoItem } from '../features/auth/types';
+import type { ApiRoom } from '../features/rooms/roomApi';
+import type { MessDetailListing } from '../features/mess/types';
+
+// Communication records are fixtures only; these are not invented GraphQL types.
+export interface MockConversation {
+  id: string;
+  participantIds: string[];
+  listingId: string;
+}
+export interface MockMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  text: string;
+  read: boolean;
+  createdAt: string;
+}
+export interface MockSeed {
+  users: UserProfile[];
+  cities: CityInfoItem[];
+  rooms: ApiRoom[];
+  messes: MessDetailListing[];
+  roomOwners: Record<string, string>;
+  messOwners: Record<string, string>;
+  savedRoomIds: string[];
+  recentSearches: string[];
+  conversations: MockConversation[];
+  messages: MockMessage[];
+  notifications: { id: string; userId: string; title: string; read: boolean; createdAt: string }[];
+  enquiries: {
+    id: string;
+    messId: string;
+    userId: string;
+    enquiryType: 'TRIAL_MEAL' | 'MONTHLY_TIFFIN';
+    message: string | null;
+  }[];
+  roomEnquiries: { id: string; listingId: string; userId: string; message: string }[];
+  credentials: { email: string; password: string; otp: string };
+  mockAccessToken: string;
+  mockRefreshToken: string;
+}

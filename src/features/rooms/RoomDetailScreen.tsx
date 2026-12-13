@@ -93,30 +93,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   const item = listing ? toRoom(listing) : undefined;
 
   if (!item || !listing) {
-    const handleRefreshEstimate = async (): Promise<Cost | void> => {
-    const targetId = item.id;
-    const seq = ++estimateSeqRef.current;
-
-    const nextCost = onRefreshMovingInCost
-      ? await onRefreshMovingInCost(targetId)
-      : (await roomApi.movingInCostEstimate(targetId)).movingInCostEstimate;
-
-    if (estimateSeqRef.current !== seq || activeIdRef.current !== targetId) {
-      return undefined;
-    }
-
-    if (nextCost) {
-      setRefreshedEstimate({ listingId: targetId, cost: nextCost });
-    }
-    return nextCost;
-  };
-
-  const activeCost =
-    refreshedEstimate && refreshedEstimate.listingId === item.id
-      ? refreshedEstimate.cost
-      : payload?.movingInCost;
-
-  return (
+    return (
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.notFound}>
           <Text style={styles.notFoundTitle}>

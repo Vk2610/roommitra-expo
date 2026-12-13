@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { getGraphQLEndpoint } from './graphqlClient';
 import { tokenStorage } from './tokenStorage';
 import { useAuthStore } from '../store/authStore';
+import { isMockMode, assertRealSessionSafe, mockSessionEpoch } from '../mocks/mockConfig';
 
 export interface UploadFile {
   uri: string;
@@ -68,9 +69,26 @@ function media(value: unknown): value is MediaUploadResponse {
 async function upload(path: string, files: UploadFile[], plural: boolean, bill = false): Promise<unknown> {
   if (files.length < 1 || files.length > (plural ? 4 : 1)) throw new UploadError('Select between 1 and 4 photos, or one document.');
   files.forEach(file => validateUploadFile(file, bill));
+  if (isMockMode()) {
+    const requestEpoch = mockSessionEpoch();
+    const { mockUpload, MockApiError } = await import('../mocks/mockApi');
+    try {
+      return await mockUpload(path, files, plural, bill, requestEpoch);
+    } catch (error) {
+      if (error instanceof MockApiError) {
+        if (error.errorCode === 'UNAUTHENTICATED') {
+          try { await useAuthStore.getState().clearSessionLocal(); }
+          finally { router.replace('/login'); }
+        }
+        throw new UploadError(error.message, error.httpStatus);
+      }
+      throw error;
+    }
+  }
+  assertRealSessionSafe();
   const accessToken = await tokenStorage.getAccessToken();
   const sessionUser = useAuthStore.getState().user;
-  if (!accessToken) {
+  if (!accessToken || accessToken.startsWith('roommitra-dev-mock-')) {
     await useAuthStore.getState().clearSessionLocal();
     router.replace('/login');
     throw new UploadError('Please log in to upload files.', 401);

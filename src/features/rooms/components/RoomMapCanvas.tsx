@@ -4,9 +4,18 @@ import { MapPin } from 'lucide-react-native';
 import { formatINR } from '@/src/lib/currency';
 import { gray } from '@/src/theme/colors';
 import type { RoomMapCanvasProps } from './mapCanvasTypes';
+import { isMockMode } from '@/src/mocks/mockConfig';
 
 // Web fallback canvas; Android and iOS resolve RoomMapCanvas.native.tsx using react-native-maps.
-export const RoomMapCanvas: React.FC<RoomMapCanvasProps> = ({
+export const RoomMapCanvas: React.FC<RoomMapCanvasProps> = props => {
+  if (isMockMode()) {
+    const { MockMapCanvas } = require('../../../mocks/MockMapCanvas');
+    return <MockMapCanvas {...props} />;
+  }
+  return <FallbackRoomMapCanvas {...props} />;
+};
+
+const FallbackRoomMapCanvas: React.FC<RoomMapCanvasProps> = ({
   pins = [],
   selectedPinId,
   pickerCoordinate,

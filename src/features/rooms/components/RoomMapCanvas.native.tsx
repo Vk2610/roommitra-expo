@@ -4,8 +4,17 @@ import MapView, { Circle, Marker, PROVIDER_DEFAULT } from 'react-native-maps';
 import { formatINR } from '@/src/lib/currency';
 import { gray } from '@/src/theme/colors';
 import type { RoomMapCanvasProps } from './mapCanvasTypes';
+import { isMockMode } from '@/src/mocks/mockConfig';
 
-export const RoomMapCanvas: React.FC<RoomMapCanvasProps> = ({
+export const RoomMapCanvas: React.FC<RoomMapCanvasProps> = props => {
+  if (isMockMode()) {
+    const { MockMapCanvas } = require('../../../mocks/MockMapCanvas');
+    return <MockMapCanvas {...props} />;
+  }
+  return <NativeRoomMapCanvas {...props} />;
+};
+
+const NativeRoomMapCanvas: React.FC<RoomMapCanvasProps> = ({
   region,
   pins = [],
   selectedPinId,

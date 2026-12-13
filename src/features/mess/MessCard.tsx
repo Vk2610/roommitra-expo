@@ -1,31 +1,36 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { gray } from '../../theme/colors';
-import { MessListing } from '../../data/sataraData';
+import { DIET_LABELS, POSTER_ROLE_LABELS, type MessSearchListing } from './types';
 import { formatINR } from '../../lib/currency';
 import { CameraIcon, ClockIcon, PinIcon, StarIcon } from '../../components/common/Icons';
-import { RoomSchematic } from '../../components/common/RoomSchematic';
+import { PublicImage } from '../../components/media/PublicImage';
 
 interface Props {
-  mess: MessListing;
-  city: string;
+  mess: MessSearchListing;
   onPress: () => void;
 }
 
-export const MessCard: React.FC<Props> = ({ mess, city, onPress }) => (
+export const MessCard: React.FC<Props> = ({ mess, onPress }) => (
   <Pressable style={styles.card} onPress={onPress}>
     <View style={styles.media}>
-      <RoomSchematic kind={mess.photos[0]?.kind || 'thali'} />
+      <PublicImage
+        uri={mess.photos[0]?.imageUrl}
+        width="100%"
+        height="100%"
+        borderRadius={0}
+        accessibilityLabel={mess.photos[0]?.label || mess.name}
+      />
 
       <View style={styles.topTags}>
-        <Text style={styles.darkTag}>{mess.diet}</Text>
-        <Text style={styles.lightTag}>Posted by {mess.postedBy}</Text>
+        <Text style={styles.darkTag}>{DIET_LABELS[mess.dietType]}</Text>
+        <Text style={styles.lightTag}>Posted by {POSTER_ROLE_LABELS[mess.postedByRole]}</Text>
       </View>
 
       <View style={styles.ratingTag}>
         <StarIcon size={10} color={gray[900]} />
         <Text style={styles.ratingText}>
-          {mess.rating} ({mess.reviews})
+          {mess.avgRating} ({mess.reviewCount})
         </Text>
       </View>
 
@@ -40,7 +45,7 @@ export const MessCard: React.FC<Props> = ({ mess, city, onPress }) => (
       <View style={styles.metaRow}>
         <PinIcon size={12} color={gray[500]} />
         <Text style={styles.metaText} numberOfLines={1}>
-          {mess.locality}, {city} · {mess.addedLabel}
+          {mess.locality}, {mess.city}
         </Text>
       </View>
       <View style={styles.metaRow}>
@@ -59,7 +64,7 @@ export const MessCard: React.FC<Props> = ({ mess, city, onPress }) => (
         <View style={styles.rateBox}>
           <Text style={styles.rateLabel}>TIFFIN RATE</Text>
           <Text style={styles.rateVal}>
-            {formatINR(mess.tiffinRate)}
+            {formatINR(mess.monthlyTiffinRate)}
             <Text style={styles.rateUnit}>/mo</Text>
           </Text>
         </View>

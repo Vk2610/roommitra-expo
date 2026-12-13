@@ -1,0 +1,635 @@
+// Integration tests execute the actual stores, API services and transport branches in a Node sandbox.
+// Native APIs, SecureStore, network and images are simulated; no device/backend verification is implied.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const root = path.resolve(__dirname, '..');
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function harness({ dev = true, flag = 'true', overrides = {} } = {}) {
+  const cache = new Map(),
+    requests = [],
+    storageCalls = [],
+    routes = [];
+  const env = {
+    EXPO_PUBLIC_MOCK_MODE: flag,
+    EXPO_PUBLIC_GRAPHQL_URL: 'https://real.example.invalid/graphql',
+  };
+  const persisted = new Map([
+    ['roommitra.auth.access_token', 'real-preserved-access'],
+    ['roommitra.auth.refresh_token', 'real-preserved-refresh'],
+  ]);
+  let reply = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ data: { supportedCities: [] } }),
+  });
+  function load(file) {
+    const absolute = path.resolve(root, file);
+    if (cache.has(absolute)) return cache.get(absolute).exports;
+    const module = { exports: {} };
+    cache.set(absolute, module);
+    const code = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), {
+      fileName: absolute,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.ReactJSX,
+        target: ts.ScriptTarget.ES2020,
+      },
+    }).outputText;
+    function resolve(name) {
+      if (name in overrides) return overrides[name];
+      if (name === 'react-native')
+        return {
+          Platform: { OS: 'android' },
+          Alert: { alert() {} },
+          StyleSheet: { create: (x) => x },
+          Image: 'Image',
+          View: 'View',
+          Text: 'Text',
+          ActivityIndicator: 'Spinner',
+        };
+      if (name === 'expo-constants') return { default: {} };
+      if (name === 'expo-router')
+        return {
+          router: { replace: (route) => routes.push(route), push: (route) => routes.push(route) },
+        };
+      if (name === 'expo-image-picker' || name === 'expo-document-picker') return {};
+      if (name === 'expo-secure-store')
+        return {
+          getItemAsync: async (key) => {
+            storageCalls.push(['get', key]);
+            return persisted.get(key) ?? null;
+          },
+          setItemAsync: async (key, value) => {
+            storageCalls.push(['set', key]);
+            persisted.set(key, value);
+          },
+          deleteItemAsync: async (key) => {
+            storageCalls.push(['delete', key]);
+            persisted.delete(key);
+          },
+        };
+      if (name.startsWith('.') || name.startsWith('@/')) {
+        const resolved = name.startsWith('@/')
+          ? path.join(root, name.slice(2))
+          : path.resolve(path.dirname(absolute), name);
+        if (resolved.endsWith('.png')) return 777;
+        if (resolved.endsWith('.css')) return {};
+        const found = [resolved, ...['.ts', '.tsx', '.js'].map((ext) => resolved + ext)].find(
+          (item) => fs.existsSync(item) && fs.statSync(item).isFile()
+        );
+        if (!found) throw new Error(`Cannot resolve ${name} from ${absolute}`);
+        return load(found);
+      }
+      return require(name);
+    }
+    vm.runInNewContext(
+      code,
+      {
+        module,
+        exports: module.exports,
+        require: resolve,
+        console,
+        process: { env },
+        __DEV__: dev,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        URL,
+        AbortController,
+        FormData,
+        Blob,
+        fetch: async (...args) => {
+          requests.push(args);
+          return reply(...args);
+        },
+      },
+      { filename: file }
+    );
+    return module.exports;
+  }
+  const config = load('src/mocks/mockConfig.ts');
+  config.mockConfig.delayMs = 0;
+  config.mockConfig.slowDelayMs = 25;
+  const auth = load('src/store/authStore.ts').useAuthStore;
+  const room = load('src/features/rooms/roomApi.ts').roomApi;
+  const mess = load('src/features/mess/messApi.ts').messApi;
+  const upload = load('src/lib/uploadClient.ts').uploadApi;
+  const api = load('src/mocks/mockApi.ts');
+  return {
+    load,
+    overrides,
+    auth,
+    room,
+    mess,
+    upload,
+    api,
+    config,
+    requests,
+    storageCalls,
+    persisted,
+    routes,
+    env,
+    setReply(fn) {
+      reply = fn;
+    },
+    async boot() {
+      await auth.getState().hydrateSession();
+    },
+  };
+}
+
+test('gate requires development AND exact true; production ignores even an enabled flag', async () => {
+  for (const [dev, flag, expected] of [
+    [true, 'true', true],
+    [false, 'true', false],
+    [true, 'false', false],
+    [true, undefined, false],
+    [true, 'TRUE', false],
+  ]) {
+    const h = harness({ dev, flag });
+    // An omitted argument receives the harness default; explicitly remove it for this case.
+    if (flag === undefined) delete h.env.EXPO_PUBLIC_MOCK_MODE;
+    assert.equal(h.config.isMockMode(), expected);
+    if (!expected) assert.throws(() => h.api.resetMockDatabase(), /disabled/);
+  }
+});
+
+test('bootstrap creates complete authenticated mock session without OTP, backend or persisted-token access', async () => {
+  const h = harness();
+  await h.boot();
+  const state = h.auth.getState();
+  assert.equal(state.isAuthenticated, true);
+  assert.equal(state.isHydrated, true);
+  assert.equal(state.isGuest, false);
+  assert.equal(state.pendingPhoneVerification, false);
+  assert.equal(state.user.name, 'RoomMitra Test User');
+  assert.equal(state.user.phoneVerified, true);
+  assert.equal(state.user.preferredCity, 'Satara');
+  assert.equal(state.user.role, 'TENANT');
+  assert.equal(h.load('src/store/cityStore.ts').useCityStore.getState().city, 'Satara');
+  assert.equal(
+    await h.load('src/lib/tokenStorage.ts').tokenStorage.getAccessToken(),
+    'roommitra-dev-mock-access'
+  );
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+  assert.equal(h.persisted.get('roommitra.auth.access_token'), 'real-preserved-access');
+});
+
+test('fixtures have valid IDs, counts, optional fields, ownership, saved and communication records', async () => {
+  const h = harness();
+  await h.boot();
+  const data = h.api.mockSnapshot();
+  assert.equal(data.rooms.length, 18);
+  assert.equal(data.messes.length, 12);
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  for (const item of [
+    ...data.users,
+    ...data.rooms,
+    ...data.messes,
+    ...data.messages,
+    ...data.enquiries,
+  ])
+    assert.match(item.id, uuid);
+  assert.equal(new Set(data.rooms.map((room) => room.city)).size, 3);
+  assert.equal(new Set(data.messes.map((mess) => mess.dietType)).size, 3);
+  assert.equal(new Set(data.messes.map((mess) => mess.postedByRole)).size, 2);
+  assert.ok(data.messes.some((mess) => mess.mealPlans === null && mess.contactPhone === null));
+  assert.ok(data.rooms.some((room) => room.availableOccupancy === 0));
+  assert.ok(data.messages.some((message) => !message.read));
+  assert.ok(data.messages.some((message) => message.read));
+  assert.ok(data.enquiries.some((enquiry) => enquiry.enquiryType === 'TRIAL_MEAL'));
+  assert.ok(data.enquiries.some((enquiry) => enquiry.enquiryType === 'MONTHLY_TIFFIN'));
+});
+
+test('real service functions consume mock cities, room/mess filters, sort, details and estimates', async () => {
+  const h = harness();
+  await h.boot();
+  const cities = await h.load('src/features/auth/api/authApi.ts').authApi.supportedCities();
+  assert.equal(cities.length, 3);
+  const home = (await h.room.home('Satara', 'All')).homeFeed;
+  assert.ok(home.exploreNearYou.length > 0);
+  assert.ok(
+    home.exploreNearYou.every((room) => room.city === 'Satara' && room.status === 'AVAILABLE')
+  );
+  const result = (
+    await h.room.search({
+      city: 'Satara',
+      query: 'Sadar',
+      amenities: ['Wi-Fi'],
+      maxMonthlyRent: 6000,
+      sortBy: 'PRICE_ASC',
+      availableOnly: true,
+      limit: 20,
+      offset: 0,
+    })
+  ).searchRooms;
+  assert.ok(result.items.length > 0);
+  assert.ok(
+    result.items.every((room) => room.locality === 'Sadar Bazar' && room.perHeadRent <= 6000)
+  );
+  assert.equal((await h.room.detail(result.items[0].id)).roomDetail.listing.id, result.items[0].id);
+  assert.ok(
+    (await h.room.movingInCostEstimate(result.items[0].id)).movingInCostEstimate
+      .estimatedTotalUpfront > 0
+  );
+  for (const dietType of ['VEG', 'NON_VEG', 'VEG_AND_NON_VEG']) {
+    const rows = await h.mess.search({ city: 'Satara', dietType });
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((mess) => mess.city === 'Satara' && mess.dietType === dietType));
+  }
+  const mess = (await h.mess.search({ city: 'Pune', query: 'Student', dietType: 'ALL' }))[0];
+  assert.ok(mess);
+  assert.equal((await h.mess.detail(mess.id)).name, mess.name);
+  assert.equal(h.requests.length, 0);
+});
+
+function newRoom(data) {
+  return {
+    isOwner: true,
+    title: 'New mock room',
+    category: 'ROOMS',
+    roomType: 'SINGLE_ROOM',
+    city: 'Satara',
+    locality: 'Godoli',
+    exactAddress: 'Demo address',
+    pricingMode: 'PER_HEAD',
+    monthlyRent: 4200,
+    securityDeposit: 8400,
+    maxOccupancy: 2,
+    availableOccupancy: 1,
+    preferredFor: 'ANY',
+    furnishing: 'SEMI_FURNISHED',
+    amenities: ['Wi-Fi'],
+    availableFrom: '2026-01-01',
+    approxLat: 17.68,
+    approxLng: 74.01,
+    photos: data.rooms[0].photos.map((photo) => ({
+      imageUrl: photo.imageUrl,
+      label: photo.label,
+      isCover: photo.isCover,
+    })),
+    idempotencyKey: '70000000-0000-4000-8000-000000000001',
+  };
+}
+
+test('room creation, idempotency, edits, ownership, occupancy and wishlist mutate isolated state', async () => {
+  const h = harness();
+  await h.boot();
+  const before = h.api.mockSnapshot();
+  const input = newRoom(before);
+  const created = (await h.room.createRoomListing(input)).createRoomListing;
+  assert.equal((await h.room.createRoomListing(input)).createRoomListing.id, created.id);
+  assert.equal(h.api.mockSnapshot().rooms.length, 19);
+  await assert.rejects(
+    h.room.createRoomListing({ ...input, title: 'Different input' }),
+    (error) => error.errorCode === 'DUPLICATE_REQUEST'
+  );
+  assert.ok(
+    (await h.room.home('Satara', 'All')).homeFeed.recentlyAdded.some(
+      (room) => room.id === created.id
+    )
+  );
+  assert.ok((await h.room.myListings()).myListings.some((room) => room.id === created.id));
+  await h.room.updateRoomListing(created.id, { title: 'Edited mock room', monthlyRent: 4500 });
+  assert.equal((await h.room.detail(created.id)).roomDetail.listing.title, 'Edited mock room');
+  await h.room.toggle(created.id);
+  assert.ok((await h.room.wishlist()).myWishlist.some((room) => room.id === created.id));
+  await h.room.toggle(created.id);
+  assert.ok(!(await h.room.wishlist()).myWishlist.some((room) => room.id === created.id));
+  await assert.rejects(
+    h.room.updateRoomListing(before.rooms[1].id, { title: 'Forbidden edit' }),
+    (error) => error.errorCode === 'FORBIDDEN'
+  );
+  await assert.rejects(
+    h.room.updateRoomOccupancy(created.id, 3, 2),
+    (error) => error.errorCode === 'VALIDATION_ERROR'
+  );
+  assert.equal((await h.room.detail(created.id)).roomDetail.listing.availableOccupancy, 1);
+  await h.room.markRoomUnavailable(created.id);
+  assert.equal((await h.room.detail(created.id)).roomDetail.listing.status, 'BOOKED_UNAVAILABLE');
+  assert.ok(
+    !(await h.room.home('Satara', 'All')).homeFeed.exploreNearYou.some(
+      (room) => room.id === created.id
+    )
+  );
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+});
+
+test('profile changes, history and map operations use in-memory data through current APIs', async () => {
+  const h = harness();
+  await h.boot();
+  const authApi = h.load('src/features/auth/api/authApi.ts').authApi;
+  const changed = await authApi.updateProfile({ name: 'Updated Test User', preferredCity: 'Pune' });
+  h.auth.getState().setUser(changed);
+  assert.equal((await authApi.me()).name, 'Updated Test User');
+  assert.equal(h.load('src/store/cityStore.ts').useCityStore.getState().city, 'Pune');
+  assert.ok((await h.room.areas('Pune')).popularAreas.length > 0);
+  assert.ok((await h.room.mapRooms('Pune', 3)).mapRooms.every((room) => room.distanceKm <= 3));
+  assert.ok((await h.room.history()).recentSearches.length > 0);
+  await h.room.clearHistory();
+  assert.equal((await h.room.history()).recentSearches.length, 0);
+  assert.equal(h.requests.length, 0);
+});
+
+test('uploads return validated local-preview metadata; no FormData/server upload or remote image needed', async () => {
+  const h = harness();
+  await h.boot();
+  const file = {
+    uri: 'file:///mock/selected-photo.jpg',
+    name: 'selected.jpg',
+    mimeType: 'image/jpeg',
+    size: 1000,
+  };
+  const room = await h.upload.uploadRoomPhotos([file]);
+  assert.equal(room.count, 1);
+  assert.match(room.photos[0].imageUrl, /^https:\/\/roommitra\.mock\.invalid\//);
+  assert.equal(h.api.mockImageUri(room.photos[0].imageUrl), file.uri);
+  const images = h.load('src/mocks/mockImages.ts');
+  assert.deepEqual(plain(images.mockImageSource(room.photos[0].imageUrl)), { uri: file.uri });
+  assert.equal(images.mockImageSource(h.api.mockSnapshot().rooms[0].photos[0].imageUrl), 777);
+  assert.equal(images.mockImageSource('https://some-real-image.invalid/photo.jpg'), 777);
+  assert.ok((await h.upload.uploadMessPhotos([file])).photos[0].mediaId);
+  assert.ok((await h.upload.uploadProfilePhoto(file)).mediaId);
+  const bill = await h.upload.uploadElectricityBill({ ...file, mimeType: 'application/pdf' });
+  assert.equal(bill.verificationStatus, 'VERIFIED');
+  assert.ok(Date.parse(bill.expiresAt) > Date.now());
+  await assert.rejects(h.upload.uploadRoomPhotos([{ ...file, size: 0 }]));
+  assert.equal(h.requests.length, 0);
+});
+
+test('all error/empty/slow scenarios are configurable, targeted and do not fall through to network', async () => {
+  const h = harness();
+  await h.boot();
+  const initial = h.api.mockSnapshot().rooms.length;
+  h.config.mockConfig.operations = ['searchMesses'];
+  h.config.mockConfig.scenario = 'empty';
+  assert.equal((await h.mess.search({})).length, 0);
+  assert.ok((await h.room.myListings()).myListings.length > 0);
+  for (const [scenario, code] of [
+    ['network', undefined],
+    ['validation', 'VALIDATION_ERROR'],
+    ['not-found', 'NOT_FOUND'],
+    ['forbidden', 'FORBIDDEN'],
+  ]) {
+    h.config.mockConfig.scenario = scenario;
+    await assert.rejects(h.mess.search({}), (error) =>
+      scenario === 'network' ? error.isNetworkError : error.errorCode === code
+    );
+  }
+  h.config.mockConfig.scenario = 'slow';
+  let settled = false;
+  const pending = h.mess.search({}).then(() => {
+    settled = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(settled, false);
+  await pending;
+  h.config.mockConfig.scenario = 'unauthorized';
+  await assert.rejects(h.mess.search({}), (error) => error.errorCode === 'UNAUTHENTICATED');
+  assert.equal(h.auth.getState().isAuthenticated, false);
+  assert.equal(h.routes.at(-1), '/login');
+  assert.equal(h.api.mockSnapshot().rooms.length, initial);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+});
+
+test('reset restores fixtures and blocks stale mock mutations already in flight', async () => {
+  const h = harness();
+  await h.boot();
+  const room = (await h.room.myListings()).myListings[0];
+  await h.room.updateRoomListing(room.id, { title: 'Before reset' });
+  h.config.mockConfig.delayMs = 20;
+  const pending = h.room.updateRoomListing(room.id, { title: 'Stale after reset' });
+  // Attach rejection handling before invalidating the request generation.
+  const rejected = assert.rejects(pending, (error) => error.errorCode === 'INTERNAL_ERROR');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  h.api.resetMockDatabase();
+  await rejected;
+  assert.equal(h.api.mockSnapshot().rooms.length, 18);
+  assert.notEqual(
+    h.api.mockSnapshot().rooms.find((item) => item.id === room.id).title,
+    'Before reset'
+  );
+  assert.equal(h.requests.length, 0);
+});
+
+test('local messaging simulates incoming/outgoing records, rejects invalid senders and resets without sockets', async () => {
+  const h = harness();
+  await h.boot();
+  const messaging = h.load('src/mocks/mockMessaging.ts');
+  const data = h.api.mockSnapshot(),
+    conversation = data.conversations[0];
+  await messaging.simulateMockMessage(conversation.id, data.users[0].id, 'Outgoing test');
+  await messaging.simulateMockMessage(conversation.id, data.users[1].id, 'Incoming test');
+  assert.equal(messaging.mockMessages().length, 4);
+  assert.equal(messaging.mockMessages().at(-1).read, false);
+  await assert.rejects(messaging.simulateMockMessage(conversation.id, 'unknown', 'Bad sender'));
+  h.api.resetMockDatabase();
+  assert.equal(messaging.mockMessages().length, 2);
+  assert.equal(h.requests.length, 0);
+});
+
+test('disabled/production modes use original authentication and real transport, with no mock fallback', async () => {
+  for (const options of [
+    { dev: true, flag: 'false' },
+    { dev: false, flag: 'true' },
+  ]) {
+    const h = harness(options);
+    const user = {
+      id: 'real-session-id',
+      name: 'Real-service response',
+      preferredCity: 'Satara',
+      phoneVerified: true,
+    };
+    h.setReply(async () => ({ ok: true, status: 200, json: async () => ({ data: { me: user } }) }));
+    await h.boot();
+    assert.equal(h.auth.getState().user.name, 'Real-service response');
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0][1].headers.Authorization, 'Bearer real-preserved-access');
+    h.setReply(async () => {
+      throw new Error('Real network down');
+    });
+    await assert.rejects(h.mess.search({}), (error) => error.isNetworkError);
+    assert.equal(h.requests.length, 2);
+  }
+});
+
+test('logout in Mock Mode leaves real persisted sessions untouched; real mode rejects mock credentials', async () => {
+  const h = harness();
+  await h.boot();
+  await h.auth.getState().logout();
+  assert.equal(h.auth.getState().isAuthenticated, false);
+  assert.deepEqual(h.storageCalls, []);
+  assert.equal(h.persisted.get('roommitra.auth.refresh_token'), 'real-preserved-refresh');
+  h.env.EXPO_PUBLIC_MOCK_MODE = 'false';
+  const storage = h.load('src/lib/tokenStorage.ts').tokenStorage;
+  await assert.rejects(
+    storage.saveTokens('roommitra-dev-mock-access', 'roommitra-dev-mock-refresh'),
+    /cannot be persisted/
+  );
+  h.persisted.set('roommitra.auth.access_token', 'roommitra-dev-mock-access');
+  await assert.rejects(h.mess.search({}), /Fully reload/);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+});
+
+test('unsupported production features fail explicitly instead of inventing operations or mutating data', async () => {
+  const h = harness();
+  await h.boot();
+  const client = h.load('src/lib/graphqlClient.ts');
+  for (const operation of [
+    'createMessListing',
+    'enquireMess',
+    'updateMessListing',
+    'deleteRoomListing',
+    'conversations',
+  ]) {
+    await assert.rejects(
+      client.graphqlRequest(`mutation { ${operation} }`, {}, { requiresAuth: true }),
+      (error) => error.errorCode === 'NOT_FOUND'
+    );
+  }
+  assert.equal(h.api.mockSnapshot().messes.length, 12);
+  assert.equal(h.requests.length, 0);
+});
+
+test('registration, OTP, login and account deletion validate input and isolate mock users', async () => {
+  const h = harness();
+  await h.boot();
+  const api = h.load('src/features/auth/api/authApi.ts').authApi;
+  const originalSaved = (await h.room.wishlist()).myWishlist.length;
+  await assert.rejects(
+    api.login('tester@roommitra.example', 'wrong-password'),
+    (error) => error.errorCode === 'VALIDATION_ERROR'
+  );
+  const payload = await api.register({
+    name: 'Another Demo',
+    email: 'another@roommitra.example',
+    phone: '9000000005',
+    password: 'MockPassword123',
+    role: 'TENANT',
+    preferredCity: 'Satara',
+  });
+  await h.auth.getState().applyAuthPayload(payload);
+  assert.equal((await h.room.wishlist()).myWishlist.length, 0);
+  assert.equal((await h.room.myListings()).myListings.length, 0);
+  await assert.rejects(
+    api.verifyPhoneOtp('9000000005', '000000'),
+    (error) => error.errorCode === 'VALIDATION_ERROR'
+  );
+  assert.equal(await api.verifyPhoneOtp('9000000005', '123456'), true);
+  assert.equal((await api.me()).phoneVerified, true);
+  await h.auth.getState().logout();
+  const login = await api.login('another@roommitra.example', 'MockPassword123');
+  await h.auth.getState().applyAuthPayload(login);
+  assert.equal(h.auth.getState().user.id, payload.user.id);
+  assert.equal(await h.auth.getState().deleteAccount('Mock deletion test'), true);
+  assert.equal(h.auth.getState().isAuthenticated, false);
+  await assert.rejects(api.login('another@roommitra.example', 'MockPassword123'));
+  await h.auth
+    .getState()
+    .applyAuthPayload(await api.login('tester@roommitra.example', 'MockRoomMitra!123'));
+  assert.equal((await h.room.wishlist()).myWishlist.length, originalSaved);
+  assert.deepEqual(h.storageCalls, []);
+  assert.equal(h.requests.length, 0);
+});
+
+test('pending mock uploads and mutations cannot cross a logout/login session change', async () => {
+  const h = harness();
+  await h.boot();
+  const data = h.api.mockSnapshot();
+  h.config.mockConfig.delayMs = 25;
+  const pending = h.room.createRoomListing(newRoom(data));
+  const rejected = assert.rejects(pending, (error) => error.errorCode === 'INTERNAL_ERROR');
+  const tokens = h.load('src/mocks/mockAuth.ts').mockTokens;
+  const pendingUpload = h.upload.uploadRoomPhotos([
+    { uri: 'file:///local.jpg', name: 'local.jpg', mimeType: 'image/jpeg', size: 1000 },
+  ]);
+  const uploadRejected = assert.rejects(pendingUpload, /session changed/);
+  tokens.clear();
+  tokens.save(data.mockAccessToken, data.mockRefreshToken);
+  await Promise.all([rejected, uploadRejected]);
+  assert.equal(h.api.mockSnapshot().rooms.length, 18);
+  assert.equal(h.requests.length, 0);
+});
+
+test('existing root route guard redirects a hydrated mock user past welcome and permits authenticated routes', async () => {
+  let segments = ['(auth)', 'welcome'];
+  const jsx = (type, props) => ({ type, props });
+  const h = harness({
+    overrides: {
+      react: { useEffect: (fn) => fn() },
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      'expo-router/react-navigation': { ThemeProvider: 'ThemeProvider' },
+      '@rn-primitives/portal': { PortalHost: 'PortalHost' },
+      'expo-splash-screen': { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
+      'expo-status-bar': { StatusBar: 'StatusBar' },
+      nativewind: { useColorScheme: () => ({ colorScheme: 'light' }) },
+      '@/src/lib/theme': { NAV_THEME: { light: {} } },
+      '@/src/components/modals/CityPickerModal': { CityPickerModal: 'CityPickerModal' },
+      '@/src/components/modals/HoverPhotoPeekModal': { HoverPhotoPeekModal: 'HoverPhotoPeekModal' },
+      '@/src/components/modals/MessDetailModal': { MessDetailModal: 'MessDetailModal' },
+      '@/src/components/modals/RatingOverlayModal': { RatingOverlayModal: 'RatingOverlayModal' },
+    },
+  });
+  await h.boot();
+  const selector = (select) => select(h.auth.getState());
+  selector.getState = h.auth.getState;
+  h.overrides['@/src/store/authStore'] = { useAuthStore: selector };
+  h.overrides['expo-router'] = {
+    Stack: 'Stack',
+    router: { replace: (route) => h.routes.push(route) },
+    useRootNavigationState: () => ({ key: 'nav' }),
+    useSegments: () => segments,
+  };
+  const Root = h.load('src/app/_layout.tsx').default;
+  Root();
+  assert.equal(h.routes.at(-1), '/');
+  h.routes.length = 0;
+  segments = ['(provider)', 'post-mess'];
+  Root();
+  assert.equal(h.routes.length, 0);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+});
+
+test('PublicImage resolves fixture URLs to bundled sources and map adapters do not mount a native provider', async () => {
+  const jsx = (type, props) => ({ type, props });
+  const react = { useState: (value) => [value, () => {}], useEffect() {} };
+  const h = harness({
+    overrides: {
+      react,
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      'lucide-react-native': { ImageOff: 'ImageOff', User: 'User', MapPin: 'MapPin' },
+      'react-native-maps': { default: 'RealNativeMap', Circle: 'Circle', Marker: 'Marker' },
+    },
+  });
+  await h.boot();
+  const uri = h.api.mockSnapshot().rooms[0].photos[0].imageUrl;
+  const tree = h.load('src/components/media/PublicImage.tsx').PublicImage({ uri });
+  function nodes(value) {
+    if (!value || typeof value !== 'object') return [];
+    if (Array.isArray(value)) return value.flatMap(nodes);
+    return [value, ...nodes(value.props?.children)];
+  }
+  assert.equal(nodes(tree).find((node) => node.type === 'Image').props.source, 777);
+  const props = {
+    region: { latitude: 17.68, longitude: 74.01, latitudeDelta: 0.1, longitudeDelta: 0.1 },
+  };
+  for (const file of ['RoomMapCanvas.tsx', 'RoomMapCanvas.native.tsx']) {
+    const map = h.load(`src/features/rooms/components/${file}`).RoomMapCanvas(props);
+    assert.equal(map.type.name, 'MockMapCanvas');
+    assert.ok(!nodes(map).some((node) => node.type === 'RealNativeMap'));
+  }
+  assert.equal(h.requests.length, 0);
+});

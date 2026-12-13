@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import { isMockMode, assertRealSessionSafe } from '../mocks/mockConfig';
 
 const ACCESS_TOKEN_KEY = 'roommitra.auth.access_token';
 const REFRESH_TOKEN_KEY = 'roommitra.auth.refresh_token';
@@ -34,6 +35,14 @@ async function deleteItem(key: string): Promise<void> {
 
 export const tokenStorage = {
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
+    if (isMockMode()) {
+      (await import('../mocks/mockAuth')).mockTokens.save(accessToken, refreshToken);
+      return;
+    }
+    if (accessToken.startsWith('roommitra-dev-mock-') || refreshToken.startsWith('roommitra-dev-mock-')) {
+      throw new Error('Mock credentials cannot be persisted.');
+    }
+    assertRealSessionSafe();
     cachedAccessToken = accessToken;
     await Promise.all([
       setItem(ACCESS_TOKEN_KEY, accessToken),
@@ -42,6 +51,8 @@ export const tokenStorage = {
   },
 
   async getAccessToken(): Promise<string | null> {
+    if (isMockMode()) return (await import('../mocks/mockAuth')).mockTokens.access();
+    assertRealSessionSafe();
     if (cachedAccessToken) {
       return cachedAccessToken;
     }
@@ -51,10 +62,17 @@ export const tokenStorage = {
   },
 
   async getRefreshToken(): Promise<string | null> {
+    if (isMockMode()) return (await import('../mocks/mockAuth')).mockTokens.refresh();
+    assertRealSessionSafe();
     return getItem(REFRESH_TOKEN_KEY);
   },
 
   async clearTokens(): Promise<void> {
+    if (isMockMode()) {
+      (await import('../mocks/mockAuth')).mockTokens.clear();
+      return;
+    }
+    assertRealSessionSafe();
     cachedAccessToken = null;
     await Promise.all([deleteItem(ACCESS_TOKEN_KEY), deleteItem(REFRESH_TOKEN_KEY)]);
   },

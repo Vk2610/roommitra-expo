@@ -1,16 +1,12 @@
 import { registerSensitiveDraftClear } from '@/src/lib/mediaPickers';
 import { roomApi } from '@/src/features/rooms/roomApi';
+import type { MessDietFilter, MessSearchListing } from '@/src/features/mess/types';
 import { useAuthStore } from './authStore';
 import { router } from 'expo-router';
 import { Alert } from 'react-native';
 const savingIds = new Set<string>();
 import { create } from 'zustand';
-import {
-  INITIAL_MESSES,
-  MessDiet,
-  MessListing,
-  RoomListing,
-} from '../data/sataraData';
+import type { RoomListing } from '../data/sataraData';
 
 export type SortMode = 'relevance' | 'newest' | 'price-asc' | 'price-desc' | 'rating';
 export type ExtendedSortMode = SortMode;
@@ -194,7 +190,6 @@ export function filterRoomListings(
 
 interface FilterAndDataState {
   listings: RoomListing[];
-  messes: MessListing[];
   savedIds: string[];
   totalSavedCount: number;
   submittedRatings: SubmittedRoomRating[];
@@ -205,11 +200,15 @@ interface FilterAndDataState {
   sortBy: SortMode;
   sortPreference: ExtendedSortMode;
   filters: RoomFilters;
-  messDietFilter: 'All' | MessDiet;
+  messDietFilter: MessDietFilter;
   messSearchQuery: string;
   hoverPeekListingId: string | null;
   ratingListingId: string | null;
   selectedMessId: string | null;
+  selectedMess: MessSearchListing | null;
+  messDiscoveryRevision: number;
+  messDiscoveryNotice: string | null;
+  refreshMessDiscovery: (notice: string) => void;
   listingsRevision: number;
 
   setHomeCategory: (cat: CategoryFilter) => void;
@@ -223,18 +222,17 @@ interface FilterAndDataState {
   setFilters: (next: RoomFilters) => void;
   resetFilters: () => void;
   activeFilterCount: () => number;
-  setMessDietFilter: (diet: 'All' | MessDiet) => void;
+  setMessDietFilter: (diet: MessDietFilter) => void;
   setMessSearchQuery: (q: string) => void;
   openHoverPeek: (listingId: string | null) => void;
   openRatingModal: (listingId: string | null) => void;
-  openMessDetail: (messId: string | null) => void;
+  openMessDetail: (messId: string | null, mess?: MessSearchListing) => void;
   submitRoomRating: (listingId: string, stars: number, tags: string[], note: string) => void;
   bumpListingsRevision: () => void;
 }
 
 export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   listings: [],
-  messes: INITIAL_MESSES,
   savedIds: [],
   totalSavedCount: 0,
   submittedRatings: [],
@@ -250,6 +248,13 @@ export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   hoverPeekListingId: null,
   ratingListingId: null,
   selectedMessId: null,
+  selectedMess: null,
+  messDiscoveryRevision: 0,
+  messDiscoveryNotice: null,
+  refreshMessDiscovery: messDiscoveryNotice => set(state => ({
+    messDiscoveryRevision: state.messDiscoveryRevision + 1,
+    messDiscoveryNotice,
+  })),
   listingsRevision: 0,
 
   setHomeCategory: homeCategory => set({ homeCategory }),
@@ -294,7 +299,10 @@ export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   setMessSearchQuery: messSearchQuery => set({ messSearchQuery }),
   openHoverPeek: hoverPeekListingId => set({ hoverPeekListingId }),
   openRatingModal: ratingListingId => set({ ratingListingId }),
-  openMessDetail: selectedMessId => set({ selectedMessId }),
+  openMessDetail: (selectedMessId, mess) => set({
+    selectedMessId,
+    selectedMess: mess?.id === selectedMessId ? mess : null,
+  }),
   submitRoomRating: (listingId, stars, tags, note) =>
     set(state => ({
       submittedRatings: [...state.submittedRatings, { listingId, stars, tags: [...tags], note }],
@@ -315,6 +323,9 @@ registerSensitiveDraftClear(() => {
     savedIds: [],
     totalSavedCount: 0,
     recentSearches: [],
+    selectedMessId: null,
+    selectedMess: null,
+    messDiscoveryNotice: null,
   });
 });
 

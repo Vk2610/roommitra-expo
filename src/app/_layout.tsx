@@ -14,6 +14,9 @@ import { CityPickerModal } from '@/src/components/modals/CityPickerModal';
 import { HoverPhotoPeekModal } from '@/src/components/modals/HoverPhotoPeekModal';
 import { MessDetailModal } from '@/src/components/modals/MessDetailModal';
 import { RatingOverlayModal } from '@/src/components/modals/RatingOverlayModal';
+import { isMockMode } from '@/src/mocks/mockConfig';
+
+const MockModeIndicator = isMockMode() ? require('../mocks/MockModeIndicator').MockModeIndicator : null;
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -91,6 +94,7 @@ export default function RootLayout() {
       <MessDetailModal />
       <RatingOverlayModal />
       <PortalHost />
+      {MockModeIndicator ? <MockModeIndicator /> : null}
     </ThemeProvider>
   );
 }

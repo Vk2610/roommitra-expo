@@ -1,10 +1,11 @@
 import React from 'react';
-import { View, Text, TextInput, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, TextInput, Pressable, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { gray } from '../../theme/colors';
 import { brand } from '../../theme/brandVariables';
-import { MessDiet } from '../../data/sataraData';
+import type { MessDietFilter } from './types';
+import { useMessDiscovery } from './useMessDiscovery';
 import { useCityStore } from '../../store/cityStore';
 import { useFilterStore } from '../../store/filterStore';
 import { LocationHeader } from '../../components/common/LocationHeader';
@@ -12,28 +13,35 @@ import { RoomsMessSwitcher } from '../../components/common/RoomMessSwitcher';
 import { CloseIcon, PlusIcon, SearchIcon } from '../../components/common/Icons';
 import { MessCard } from './MessCard';
 
-const DIETS: Array<'All' | MessDiet> = ['All', 'Veg', 'Non-Veg', 'Veg & Non-Veg'];
+const DIETS: MessDietFilter[] = ['All', 'Veg', 'Non-Veg', 'Veg & Non-Veg'];
+
+const MessCardSkeleton = () => (
+  <View
+    style={styles.skeletonCard}
+    accessibilityLabel="Loading mess listing"
+    accessibilityState={{ busy: true }}>
+    <View style={styles.skeletonMedia} />
+    <View style={styles.skeletonBody}>
+      <View style={[styles.skeletonLine, { width: '70%' }]} />
+      <View style={[styles.skeletonLine, { width: '45%' }]} />
+      <View style={styles.skeletonRates} />
+      <View style={styles.skeletonLine} />
+    </View>
+  </View>
+);
 
 export const MessScreen: React.FC = () => {
   const city = useCityStore(s => s.city);
   const {
-    messes,
     messDietFilter,
     messSearchQuery,
     setMessDietFilter,
     setMessSearchQuery,
     openMessDetail,
+    messDiscoveryNotice,
   } = useFilterStore();
 
-  const q = messSearchQuery.trim().toLowerCase();
-  const filtered = messes.filter(m => {
-    if (messDietFilter !== 'All' && m.diet !== messDietFilter) return false;
-    if (q) {
-      const hay = `${m.name} ${m.locality} ${m.menuHighlight} ${m.diet} ${m.postedBy}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const discovery = useMessDiscovery(city, messSearchQuery, messDietFilter);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -82,7 +90,12 @@ export const MessScreen: React.FC = () => {
         </ScrollView>
       </View>
 
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.body}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={discovery.loading} onRefresh={discovery.refresh} />
+        }>
         {/* Direct Post a Mess CTA */}
         <View style={styles.postBanner}>
           <View style={{ flex: 1 }}>
@@ -98,13 +111,32 @@ export const MessScreen: React.FC = () => {
         </View>
 
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Mess & Tiffin in {city} ({filtered.length})</Text>
+          <Text style={styles.sectionTitle}>
+            Mess & Tiffin in {city}{discovery.loading ? '' : ` (${discovery.items.length})`}
+          </Text>
           <Text style={styles.sectionSub}>Live meal photos</Text>
         </View>
 
-        {filtered.length > 0 ? (
-          filtered.map(mess => (
-            <MessCard key={mess.id} mess={mess} city={city} onPress={() => openMessDetail(mess.id)} />
+        {messDiscoveryNotice && (
+          <Text style={styles.emptySub} accessibilityLiveRegion="polite">{messDiscoveryNotice}</Text>
+        )}
+        {discovery.loading ? (
+          <>
+            <MessCardSkeleton />
+            <MessCardSkeleton />
+            <MessCardSkeleton />
+          </>
+        ) : discovery.error ? (
+          <View style={styles.emptyCard} accessibilityLiveRegion="polite">
+            <Text style={styles.emptyTitle}>Unable to load mess listings</Text>
+            <Text style={styles.emptySub}>{discovery.error}</Text>
+            <Pressable style={styles.resetBtn} onPress={discovery.refresh} accessibilityRole="button">
+              <Text style={styles.resetBtnText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : discovery.items.length > 0 ? (
+          discovery.items.map(mess => (
+            <MessCard key={mess.id} mess={mess} onPress={() => openMessDetail(mess.id, mess)} />
           ))
         ) : (
           <View style={styles.emptyCard}>
@@ -119,6 +151,12 @@ export const MessScreen: React.FC = () => {
             >
               <Text style={styles.resetBtnText}>Show All Mess</Text>
             </Pressable>
+            <Pressable
+              style={styles.resetBtn}
+              onPress={() => router.push('/post-mess')}
+              accessibilityRole="button">
+              <Text style={styles.resetBtnText}>+ Post Mess</Text>
+            </Pressable>
           </View>
         )}
       </ScrollView>
@@ -127,6 +165,11 @@ export const MessScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  skeletonCard: { borderRadius: 20, backgroundColor: gray.white, borderWidth: 1, borderColor: gray[200], overflow: 'hidden' },
+  skeletonMedia: { width: '100%', aspectRatio: 16 / 10, backgroundColor: gray[200] },
+  skeletonBody: { padding: 14, gap: 12 },
+  skeletonLine: { height: 13, backgroundColor: gray[200], borderRadius: 6 },
+  skeletonRates: { height: 60, backgroundColor: gray[100], borderRadius: 12 },
   safe: { flex: 1, backgroundColor: gray[200] },
   stickyHeader: {
     backgroundColor: gray[200],

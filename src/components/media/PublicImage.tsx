@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { ImageOff, User } from 'lucide-react-native';
 import { gray } from '@/src/theme/colors';
+import { isMockMode } from '@/src/mocks/mockConfig';
 
 type PublicImageVariant = 'avatar' | 'media';
 
@@ -100,7 +101,11 @@ export const PublicImage: React.FC<Props> = ({
   return (
     <View style={[styles.container, boxStyle, containerStyle]}>
       <Image
-        source={{ uri: safeUri }}
+        source={
+          isMockMode()
+            ? require('../../mocks/mockImages').mockImageSource(safeUri)
+            : { uri: safeUri }
+        }
         resizeMode={resizeMode}
         accessibilityLabel={accessibilityLabel}
         style={[styles.image, { borderRadius }, imageStyle]}

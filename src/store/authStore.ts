@@ -5,6 +5,7 @@ import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { clearAllSensitiveDrafts } from '@/src/lib/mediaPickers';
 import { tokenStorage } from '@/src/lib/tokenStorage';
 import { setPreferredCitySyncHandler, useCityStore } from './cityStore';
+import { isMockMode } from '../mocks/mockConfig';
 
 type SessionRecoveryTarget = 'welcome' | 'login' | null;
 
@@ -44,6 +45,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
 
   hydrateSession: async () => {
+    if (isMockMode()) {
+      const { createMockAuthPayload } = await import('../mocks/mockAuth');
+      await get().applyAuthPayload(createMockAuthPayload());
+      return;
+    }
     const accessToken = await tokenStorage.getAccessToken();
     if (!accessToken) {
       set({
