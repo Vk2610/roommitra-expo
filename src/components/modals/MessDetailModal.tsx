@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Modal, View, Text, Pressable, ScrollView, Linking, StyleSheet } from 'react-native';
 import { gray } from '../../theme/colors';
 import { brand } from '../../theme/brandVariables';
@@ -7,6 +7,10 @@ import { useAuthStore } from '../../store/authStore';
 import { formatINR } from '../../lib/currency';
 import { ReviewsSection } from '../../features/reviews/ReviewsSection';
 import { useReviews } from '../../features/reviews/reviewResource';
+import { type ReviewListItem } from '../../features/reviews/types';
+import { ReportContentModal } from '../../features/reports/ReportContentModal';
+import { useReportResource, useReportSubmission } from '../../features/reports/reportResource';
+import { type ReportReason, type ReportTargetType } from '../../features/reports/types';
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon } from '../common/Icons';
 import { PublicImage } from '../media/PublicImage';
 import {
@@ -30,6 +34,7 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
   const onSubmitEnquiry = props?.onSubmitEnquiry;
   const { selectedMessId, openMessDetail } = useFilterStore();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated && !s.isGuest);
+  const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const detail = useMessDetail(selectedMessId);
   const reviewsState = useReviews(
     'MESS',
@@ -40,6 +45,73 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
   const [enquirySubmitting, setEnquirySubmitting] = useState(false);
   const [enquiryToast, setEnquiryToast] = useState<string | null>(null);
   const submitEnquiry = useMessEnquirySubmission(selectedMessId, enquirySheetOpen);
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: ReportTargetType;
+    targetId: string;
+    targetLabel?: string | null;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReason | null>(null);
+  const [reportDetails, setReportDetails] = useState('');
+  const reportSubmission = useReportSubmission(
+    reportTarget?.targetType ?? null,
+    reportTarget?.targetId ?? null
+  );
+  const reportOwner = useReportResource((s) => s.owner);
+  const reportOpenSeqRef = useRef(0);
+  const activeReportContextRef = useRef<{
+    messId: string | null;
+    userId: string | null;
+    reportOwner: typeof reportOwner;
+    targetType: ReportTargetType | null;
+    targetId: string | null;
+    openSeq: number;
+  }>({
+    messId: selectedMessId ?? null,
+    userId: currentUserId,
+    reportOwner,
+    targetType: null,
+    targetId: null,
+    openSeq: 0,
+  });
+  activeReportContextRef.current = {
+    messId: selectedMessId ?? null,
+    userId: currentUserId,
+    reportOwner,
+    targetType: reportTarget?.targetType ?? null,
+    targetId: reportTarget?.targetId ?? null,
+    openSeq: reportOpenSeqRef.current,
+  };
+
+  const openReportModal = (
+    targetType: ReportTargetType,
+    targetId: string,
+    targetLabel?: string | null
+  ) => {
+    reportOpenSeqRef.current += 1;
+    reportSubmission.clearError();
+    setReportTarget({ targetType, targetId, targetLabel });
+    setReportReason(null);
+    setReportDetails('');
+  };
+
+  const dismissReport = () => {
+    reportOpenSeqRef.current += 1;
+    reportSubmission.clearError();
+    setReportTarget(null);
+    setReportReason(null);
+    setReportDetails('');
+  };
+
+  useEffect(() => {
+    dismissReport();
+    setEnquiryToast(null);
+  }, [selectedMessId, currentUserId, reportOwner]);
+
+  useEffect(() => {
+    if (!selectedMessId || enquirySheetOpen || Boolean(detail.error) || (!detail.loading && !detail.data)) {
+      dismissReport();
+    }
+  }, [selectedMessId, enquirySheetOpen, detail.error, detail.loading, detail.data]);
 
   useEffect(() => {
     setEnquirySheetOpen(false);
@@ -118,9 +190,18 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
               <MessDetailContent
                 key={detail.data.id}
                 mess={detail.data}
+                reviewsState={reviewsState}
                 onPressEnquire={() => {
+                  dismissReport();
                   setEnquiryToast(null);
                   setEnquirySheetOpen(true);
+                }}
+                onPressReportMess={() => {
+                  if (!detail.data) return;
+                  openReportModal('MESS_LISTING', detail.data.id, detail.data.name);
+                }}
+                onReportReview={(review) => {
+                  openReportModal('REVIEW', review.id, `Review by ${review.reviewerName}`);
                 }}
               />
             ) : null}
@@ -142,6 +223,65 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
           }
         }}
       />
+      <ReportContentModal
+        visible={Boolean(reportTarget)}
+        targetType={reportTarget?.targetType ?? null}
+        targetId={reportTarget?.targetId ?? null}
+        targetLabel={reportTarget?.targetLabel ?? null}
+        selectedReason={reportReason}
+        details={reportDetails}
+        onSelectReason={(reason) => {
+          setReportReason(reason);
+          reportSubmission.clearError();
+        }}
+        onChangeDetails={(value) => {
+          setReportDetails(value);
+          reportSubmission.clearError();
+        }}
+        onSubmit={async () => {
+          if (!reportTarget || !reportReason) return;
+          const snapshotTarget = reportTarget;
+          const snapshotUserId = currentUserId;
+          const snapshotOwner = reportOwner;
+          const snapshotMessId = selectedMessId ?? null;
+          const snapshotOpenSeq = reportOpenSeqRef.current;
+          const result = await reportSubmission.submit({
+            targetType: snapshotTarget.targetType,
+            targetId: snapshotTarget.targetId,
+            reason: reportReason,
+            details: reportDetails,
+            reviewContext:
+              snapshotTarget.targetType === 'REVIEW' && detail.data
+                ? { targetType: 'MESS', targetId: detail.data.id }
+                : null,
+          });
+          const live = activeReportContextRef.current;
+          if (
+            live.userId !== snapshotUserId ||
+            live.reportOwner !== snapshotOwner ||
+            live.messId !== snapshotMessId ||
+            live.targetType !== snapshotTarget.targetType ||
+            live.targetId !== snapshotTarget.targetId ||
+            live.openSeq !== snapshotOpenSeq
+          ) {
+            return;
+          }
+          if (
+            result.ok ||
+            result.outcome === 'duplicate' ||
+            result.outcome === 'not_found'
+          ) {
+            dismissReport();
+            setEnquiryToast(result.message);
+          }
+        }}
+        onDismiss={dismissReport}
+        eligible={reportSubmission.eligible}
+        ineligibleReason={reportSubmission.ineligibleReason}
+        submitting={reportSubmission.submitting}
+        submissionError={reportSubmission.submissionError}
+        useModal={false}
+      />
     </Modal>
   );
 };
@@ -149,8 +289,11 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
 // Remounts for a different listing and after loading/session changes, resetting the gallery.
 const MessDetailContent: React.FC<{
   mess: MessDetailListing;
+  reviewsState: ReturnType<typeof useReviews>;
   onPressEnquire: () => void;
-}> = ({ mess, onPressEnquire }) => {
+  onPressReportMess: () => void;
+  onReportReview: (review: ReviewListItem) => void;
+}> = ({ mess, reviewsState, onPressEnquire, onPressReportMess, onReportReview }) => {
   const [idx, setIdx] = useState(0);
   const [callError, setCallError] = useState<string | null>(null);
   const photos = mess.photos;
@@ -259,6 +402,7 @@ const MessDetailContent: React.FC<{
             onRetry={reviewsState.retry}
             emptyMessage="Mess reviews will appear here."
             canCompose={false}
+            onReportReview={onReportReview}
           />
         </View>
         {phoneUri ? (
@@ -284,6 +428,15 @@ const MessDetailContent: React.FC<{
           accessibilityRole="button"
           accessibilityLabel="Enquire Now">
           <Text style={styles.ctaText}>Enquire Now</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.reportBtn]}
+          onPress={onPressReportMess}
+          accessibilityRole="button"
+          accessibilityLabel="Report incorrect or unavailable mess">
+          <View>
+            <Text style={styles.reportBtnText}>Report incorrect or unavailable mess</Text>
+          </View>
         </Pressable>
       </View>
     </>
@@ -410,4 +563,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   ctaText: { color: brand.onPrimary, fontSize: 13, fontWeight: '600' },
+  reportBtn: {
+    alignItems: 'center',
+    paddingVertical: 10,
+  },
+  reportBtnText: {
+    fontSize: 12,
+    color: gray[500],
+    textDecorationLine: 'underline',
+  },
 });

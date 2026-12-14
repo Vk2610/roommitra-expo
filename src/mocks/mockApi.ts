@@ -26,11 +26,17 @@ import type {
 } from '../features/mess/types';
 import { GRAPHQL_INT_MAX, normalizeCreateMessInput } from '../features/mess/messPublication';
 import { normalizeMessEnquiry } from '../features/mess/messEnquiry';
+import {
+  MAX_REPORT_DETAILS_LENGTH,
+  type ReportReason,
+  type ReportRecord,
+  type ReportTargetType,
+} from '../features/reports/types';
 import type {
   NotificationPreferences,
   NotificationType,
 } from '../features/notifications/notificationApi';
-import type { ReviewSummaryResult } from '../features/reviews/reviewApi';
+import type { ReviewRecord, ReviewSummaryResult } from '../features/reviews/reviewApi';
 
 export class MockApiError extends Error {
   constructor(
@@ -58,6 +64,9 @@ const passwords = new Map<string, string>();
 const savedByUser = new Map<string, string[]>();
 const historyByUser = new Map<string, string[]>();
 const notificationPrefs = new Map<string, NotificationPreferences>();
+const submittedMockReviews = new Map<string, ReviewRecord[]>();
+const mockReviewOwners = new Map<string, Set<string>>();
+const mockReports: Array<ReportRecord & { reporterUserId: string }> = [];
 
 function defaultMockPreferences(): NotificationPreferences {
   return {
@@ -189,12 +198,226 @@ function buildMockReviews(
           },
         ];
 
+  const extraReviews = submittedMockReviews.get(`${targetType}:${targetId}`) ?? [];
+  const mergedReviews = [...extraReviews, ...sampleReviews].slice(
+    0,
+    Math.min(totalCount, extraReviews.length + sampleReviews.length)
+  );
+
   return {
     avgRating: Number(avgRating.toFixed(1)),
     totalCount,
     distribution,
-    reviews: sampleReviews.slice(0, Math.min(totalCount, sampleReviews.length)),
+    reviews: mergedReviews,
   };
+}
+function mockSubmitReview(rawInput: Record<string, unknown>): ReviewRecord {
+  const data = db();
+  const user = currentUser();
+  const targetType = rawInput.targetType;
+  const targetId = rawInput.targetId;
+  validate(targetType === 'ROOM' || targetType === 'MESS', 'Invalid review target type.');
+  validate(isUuid(targetId), 'A valid listing UUID is required.');
+  const stars = rawInput.stars;
+  validate(
+    typeof stars === 'number' && Number.isInteger(stars) && stars >= 1 && stars <= 5,
+    'Select a rating from 1 to 5 stars.'
+  );
+  const rawTags = rawInput.feedbackTags;
+  const feedbackTags: string[] = [];
+  if (rawTags !== undefined && rawTags !== null) {
+    validate(Array.isArray(rawTags), 'Feedback tags must be a list.');
+    const seenTags = new Set<string>();
+    for (const tag of rawTags as unknown[]) {
+      validate(typeof tag === 'string' && tag.trim().length > 0, 'Feedback tags cannot be blank.');
+      const trimmed = (tag as string).trim();
+      validate(trimmed.length <= 40, 'Feedback tag cannot exceed 40 characters.');
+      if (!seenTags.has(trimmed)) {
+        seenTags.add(trimmed);
+        feedbackTags.push(trimmed);
+      }
+    }
+    validate(feedbackTags.length <= 8, 'Select at most 8 feedback tags.');
+  }
+  let note: string | null = null;
+  if (rawInput.note !== undefined && rawInput.note !== null) {
+    validate(typeof rawInput.note === 'string', 'Review note must be text.');
+    const trimmedNote = String(rawInput.note).trim();
+    validate(trimmedNote.length <= 1000, 'Review note cannot exceed 1000 characters.');
+    note = trimmedNote.length > 0 ? trimmedNote : null;
+  }
+
+  let ownerId: string | undefined;
+  let targetTitle = '';
+  let prevAvg = 0;
+  let prevCount = 0;
+  let targetRecord: { avgRating: number; reviewCount: number };
+
+  if (targetType === 'ROOM') {
+    const room = data.rooms.find((r) => r.id === targetId);
+    if (!room) fail('NOT_FOUND', 'Mock room not found.');
+    ownerId = data.roomOwners[room.id];
+    if (ownerId === user.id) fail('FORBIDDEN', 'You cannot review your own listing.');
+    targetTitle = room.title;
+    prevAvg = room.avgRating;
+    prevCount = room.reviewCount;
+    targetRecord = room;
+  } else {
+    const mess = data.messes.find((m) => m.id === targetId);
+    if (!mess) fail('NOT_FOUND', 'Mock mess not found.');
+    ownerId = data.messOwners[mess.id];
+    if (ownerId === user.id) fail('FORBIDDEN', 'You cannot review your own listing.');
+    targetTitle = mess.name;
+    prevAvg = mess.avgRating;
+    prevCount = mess.reviewCount;
+    targetRecord = mess;
+  }
+
+  const key = `${targetType}:${targetId}`;
+  let owners = mockReviewOwners.get(key);
+  if (!owners) {
+    owners = new Set<string>();
+    mockReviewOwners.set(key, owners);
+  }
+  if (owners.has(user.id)) {
+    fail('DUPLICATE_REQUEST', 'You have already reviewed this listing.');
+  }
+
+  const isVerifiedStay =
+    targetType === 'ROOM' &&
+    data.visits.some(
+      (v) =>
+        v.listingId === targetId &&
+        v.visitorUserId === user.id &&
+        ['CONFIRMED', 'ACCEPTED', 'COMPLETED'].includes(v.status)
+    );
+
+  const review: ReviewRecord = {
+    id: uuid(),
+    targetType,
+    targetId,
+    reviewerName: user.name,
+    stars,
+    feedbackTags,
+    note,
+    isVerifiedStay,
+    createdAt: new Date().toISOString(),
+  };
+
+  owners.add(user.id);
+  const existing = submittedMockReviews.get(key) ?? [];
+  submittedMockReviews.set(key, [review, ...existing]);
+
+  const nextCount = prevCount + 1;
+  const nextAvg = Math.round(((prevAvg * prevCount + stars) / nextCount) * 10) / 10;
+  targetRecord.reviewCount = nextCount;
+  targetRecord.avgRating = nextAvg;
+
+  if (ownerId && ownerId !== user.id) {
+    pushMockNotification({
+      id: uuid(),
+      userId: ownerId,
+      audience: 'LISTER',
+      type: 'LISTING_UPDATED',
+      title: `New ${stars}★ review on ${targetTitle}`,
+      body: `${user.name} left a ${stars}-star review.`,
+      listingId: targetType === 'ROOM' ? targetId : null,
+      conversationId: null,
+      isRead: false,
+      createdAt: review.createdAt,
+    });
+  }
+
+  return clone(review);
+}
+
+function mockReportContent(rawInput: Record<string, unknown>): ReportRecord {
+  const data = db();
+  const user = currentUser();
+  const targetType = rawInput.targetType;
+  const targetId = rawInput.targetId;
+  const reason = rawInput.reason;
+
+  validate(
+    targetType === 'ROOM_LISTING' ||
+      targetType === 'MESS_LISTING' ||
+      targetType === 'REVIEW',
+    'Invalid report target type.'
+  );
+  validate(isUuid(targetId), 'A valid target UUID is required.');
+  validate(
+    reason === 'FAKE_LISTING' ||
+      reason === 'INCORRECT_INFO' ||
+      reason === 'NO_LONGER_AVAILABLE' ||
+      reason === 'ABUSIVE_REVIEW' ||
+      reason === 'MISLEADING',
+    'Please select a valid report reason.'
+  );
+  if (rawInput.details !== undefined && rawInput.details !== null) {
+    validate(typeof rawInput.details === 'string', 'Report details must be text.');
+    validate(
+      String(rawInput.details).trim().length <= MAX_REPORT_DETAILS_LENGTH,
+      `Report details cannot exceed ${MAX_REPORT_DETAILS_LENGTH} characters.`
+    );
+  }
+
+  if (targetType === 'ROOM_LISTING') {
+    if (!data.rooms.some((r) => r.id === targetId)) {
+      fail('NOT_FOUND', 'Mock room listing not found.');
+    }
+  } else if (targetType === 'MESS_LISTING') {
+    if (!data.messes.some((m) => m.id === targetId)) {
+      fail('NOT_FOUND', 'Mock mess listing not found.');
+    }
+  } else {
+    const inSubmitted = Array.from(submittedMockReviews.values()).some((list) =>
+      list.some((r) => r.id === targetId)
+    );
+    const inRooms =
+      !inSubmitted &&
+      data.rooms.some(
+        (room) =>
+          room.reviewCount > 0 &&
+          buildMockReviews('ROOM', room.id, room.avgRating, room.reviewCount).reviews.some(
+            (r) => r.id === targetId
+          )
+      );
+    const inMesses =
+      !inSubmitted &&
+      !inRooms &&
+      data.messes.some(
+        (mess) =>
+          mess.reviewCount > 0 &&
+          buildMockReviews('MESS', mess.id, mess.avgRating, mess.reviewCount).reviews.some(
+            (r) => r.id === targetId
+          )
+      );
+    if (!inSubmitted && !inRooms && !inMesses) {
+      fail('NOT_FOUND', 'Mock review not found.');
+    }
+  }
+
+  const hasOpenReport = mockReports.some(
+    (entry) =>
+      entry.reporterUserId === user.id &&
+      entry.targetType === targetType &&
+      entry.targetId === targetId &&
+      entry.status === 'OPEN'
+  );
+  if (hasOpenReport) {
+    fail('DUPLICATE_REQUEST', 'You already have an open report for this item.');
+  }
+
+  const record: ReportRecord = {
+    id: uuid(),
+    targetType: targetType as ReportTargetType,
+    targetId,
+    reason: reason as ReportReason,
+    status: 'OPEN',
+    createdAt: new Date().toISOString(),
+  };
+  mockReports.push({ ...record, reporterUserId: user.id });
+  return clone(record);
 }
 
 function db(): MockSeed {
@@ -285,6 +508,9 @@ export function resetMockDatabase(): void {
   savedByUser.clear();
   historyByUser.clear();
   notificationPrefs.clear();
+  submittedMockReviews.clear();
+  mockReviewOwners.clear();
+  mockReports.length = 0;
   resetMockMessages();
   db();
 }
@@ -777,6 +1003,14 @@ export async function mockGraphql(
       result = empty
         ? emptyMockReviewSummary()
         : buildMockReviews('MESS', mess.id, mess.avgRating, mess.reviewCount);
+      break;
+    }
+    case 'submitReview': {
+      result = mockSubmitReview(v);
+      break;
+    }
+    case 'reportContent': {
+      result = mockReportContent(v);
       break;
     }
     case 'supportedCities':

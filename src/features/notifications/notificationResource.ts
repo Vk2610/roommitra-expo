@@ -322,6 +322,9 @@ export const notificationController = {
     if (!owner || before.marking || !current(owner, generation)) return;
     // Invalidate pre-mutation reads so they cannot restore unread flags mid-mutation.
     const epoch = ++generation;
+    const unreadIdsBefore = new Set(
+      before.collections.ALL.rows.filter(n => !n.isRead).map(n => n.id)
+    );
     const optimistic = collections();
     for (const audience of ['ALL', 'TENANT', 'LISTER'] as const)
       optimistic[audience] = { ...before.collections[audience], loading: false, refreshing: false,
@@ -334,9 +337,17 @@ export const notificationController = {
       useNotificationResource.setState({ notice: 'All notifications marked read' });
     } catch (error) {
       if (!current(owner, epoch) || authFailure(error, owner, epoch)) return;
+      const latest = useNotificationResource.getState();
       const rollback = collections();
       for (const audience of ['ALL', 'TENANT', 'LISTER'] as const)
-        rollback[audience] = { ...before.collections[audience], loading: false, refreshing: false };
+        rollback[audience] = {
+          ...latest.collections[audience],
+          loading: false,
+          refreshing: false,
+          rows: latest.collections[audience].rows.map(n =>
+            unreadIdsBefore.has(n.id) ? { ...n, isRead: false } : n
+          ),
+        };
       useNotificationResource.setState({ collections: rollback, mutationError: error instanceof Error ? error.message : 'Could not mark notifications read. Please retry.' });
       badge();
     } finally {

@@ -31,13 +31,6 @@ export interface RoomFilters {
   verifiedOnly: boolean;
 }
 
-export interface SubmittedRoomRating {
-  listingId: string;
-  stars: number;
-  tags: string[];
-  note: string;
-}
-
 export const defaultFilters = (): RoomFilters => ({
   maxBudget: UNRESTRICTED_BUDGET,
   maxSecurityDeposit: null,
@@ -192,7 +185,6 @@ interface FilterAndDataState {
   listings: RoomListing[];
   savedIds: string[];
   totalSavedCount: number;
-  submittedRatings: SubmittedRoomRating[];
   homeCategory: CategoryFilter;
   searchQuery: string;
   recentSearches: string[];
@@ -204,6 +196,7 @@ interface FilterAndDataState {
   messSearchQuery: string;
   hoverPeekListingId: string | null;
   ratingListingId: string | null;
+  ratingListingOwnerId: string | null;
   selectedMessId: string | null;
   selectedMess: MessSearchListing | null;
   messDiscoveryRevision: number;
@@ -225,9 +218,8 @@ interface FilterAndDataState {
   setMessDietFilter: (diet: MessDietFilter) => void;
   setMessSearchQuery: (q: string) => void;
   openHoverPeek: (listingId: string | null) => void;
-  openRatingModal: (listingId: string | null) => void;
+  openRatingModal: (listingId: string | null, ownerUserId?: string | null) => void;
   openMessDetail: (messId: string | null, mess?: MessSearchListing) => void;
-  submitRoomRating: (listingId: string, stars: number, tags: string[], note: string) => void;
   bumpListingsRevision: () => void;
 }
 
@@ -235,7 +227,6 @@ export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   listings: [],
   savedIds: [],
   totalSavedCount: 0,
-  submittedRatings: [],
   homeCategory: 'All',
   searchQuery: '',
   recentSearches: [],
@@ -247,6 +238,7 @@ export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   messSearchQuery: '',
   hoverPeekListingId: null,
   ratingListingId: null,
+  ratingListingOwnerId: null,
   selectedMessId: null,
   selectedMess: null,
   messDiscoveryRevision: 0,
@@ -298,23 +290,12 @@ export const useFilterStore = create<FilterAndDataState>((set, get) => ({
   setMessDietFilter: messDietFilter => set({ messDietFilter }),
   setMessSearchQuery: messSearchQuery => set({ messSearchQuery }),
   openHoverPeek: hoverPeekListingId => set({ hoverPeekListingId }),
-  openRatingModal: ratingListingId => set({ ratingListingId }),
+  openRatingModal: (ratingListingId, ratingListingOwnerId = null) =>
+    set({ ratingListingId, ratingListingOwnerId: ratingListingId ? ratingListingOwnerId : null }),
   openMessDetail: (selectedMessId, mess) => set({
     selectedMessId,
     selectedMess: mess?.id === selectedMessId ? mess : null,
   }),
-  submitRoomRating: (listingId, stars, tags, note) =>
-    set(state => ({
-      submittedRatings: [...state.submittedRatings, { listingId, stars, tags: [...tags], note }],
-      listings: state.listings.map(item => {
-        if (item.id !== listingId) return item;
-        const nextReviews = item.reviews + 1;
-        const nextRating =
-          Math.round(((item.rating * item.reviews + stars) / nextReviews) * 10) / 10;
-        return { ...item, reviews: nextReviews, rating: nextRating };
-      }),
-      ratingListingId: null,
-    })),
   bumpListingsRevision: () => set(state => ({ listingsRevision: state.listingsRevision + 1 })),
 }));
 
@@ -323,10 +304,13 @@ registerSensitiveDraftClear(() => {
     savedIds: [],
     totalSavedCount: 0,
     recentSearches: [],
+    hoverPeekListingId: null,
+    ratingListingId: null,
+    ratingListingOwnerId: null,
     selectedMessId: null,
     selectedMess: null,
     messDiscoveryNotice: null,
   });
 });
 
-useAuthStore.subscribe((state,previous)=>{if(state.user?.id!==previous.user?.id)useFilterStore.setState({listings:[],savedIds:[],totalSavedCount:0,recentSearches:[]});});
+useAuthStore.subscribe((state,previous)=>{if(state.user?.id!==previous.user?.id)useFilterStore.setState({listings:[],savedIds:[],totalSavedCount:0,recentSearches:[],hoverPeekListingId:null,ratingListingId:null,ratingListingOwnerId:null});});

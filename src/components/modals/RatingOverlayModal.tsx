@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ReviewComposer } from '@/src/features/reviews/ReviewComposer';
 import { ReviewSummaryCard } from '@/src/features/reviews/ReviewSummaryCard';
 import { ReviewsSection } from '@/src/features/reviews/ReviewsSection';
-import { useReviews } from '@/src/features/reviews/reviewResource';
+import { useReviews, useReviewSubmission } from '@/src/features/reviews/reviewResource';
 import type {
   RatingDistributionItem,
   ReviewListItem,
@@ -66,8 +66,9 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
   visible: controlledVisible,
 }) => {
   const city = useCityStore((s) => s.city);
+  const currentUser = useAuthStore((s) => s.user);
   const canFetchReviews = useAuthStore((s) => s.isAuthenticated && !s.isGuest);
-  const { listings, ratingListingId, openRatingModal } = useFilterStore();
+  const { listings, ratingListingId, ratingListingOwnerId, openRatingModal } = useFilterStore();
   const [stars, setStars] = useState(0);
   const [tags, setTags] = useState<string[]>([]);
   const [note, setNote] = useState('');
@@ -76,7 +77,7 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
     setStars(0);
     setTags([]);
     setNote('');
-  }, [ratingListingId, controlledVisible]);
+  }, [ratingListingId, controlledVisible, currentUser?.id]);
 
   const item = listings.find((x) => x.id === ratingListingId);
   const isVisible =
@@ -86,6 +87,13 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
     ratingListingId,
     Boolean(isVisible && targetType === 'ROOM' && ratingListingId && canFetchReviews && reviews === undefined)
   );
+  const derivedIsOwner =
+    targetType === 'ROOM' && ratingListingOwnerId && currentUser?.id
+      ? ratingListingOwnerId === currentUser.id
+      : null;
+  const submission = useReviewSubmission(targetType, ratingListingId, {
+    isOwner: isOwner ? true : derivedIsOwner,
+  });
   if (!isVisible) return null;
 
   const resolvedTitle = targetTitle ?? item?.title ?? '';
@@ -105,23 +113,45 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
   const resolvedLoading = reviewsLoading || (reviews === undefined && queriedReviews.loading);
   const resolvedError = reviewsError ?? (reviews === undefined ? queriedReviews.error : null);
   const resolvedRetry = onRetryReviews ?? queriedReviews.retry;
-  const composerEligible = onSubmitReview ? eligible : false;
+  const isSubmitting = submitting || (!onSubmitReview && submission.submitting);
+  const composerEligible = onSubmitReview ? eligible : submission.eligible;
+  const composerIsOwner = onSubmitReview ? isOwner : submission.isOwner;
+  const composerHasExisting = onSubmitReview ? hasExistingReview : submission.hasExistingReview;
   const composerIneligibleReason = onSubmitReview
     ? ineligibleReason
-    : 'Review submission will be enabled in Task 6.09.';
+    : submission.ineligibleReason;
+  const composerError = onSubmitReview ? submissionError : submission.submissionError;
 
   const handleClose = () => {
-    if (submitting) return;
+    if (isSubmitting) return;
     if (onClose) onClose();
     else openRatingModal(null);
   };
 
-  const toggleTag = (t: string) =>
+  const toggleTag = (t: string) => {
+    submission.clearError();
     setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (onSubmitReview) {
       onSubmitReview({ stars, tags, note });
+      return;
+    }
+    const submitter = currentUser;
+    const result = await submission.submit({ stars, feedbackTags: tags, note });
+    if (
+      useAuthStore.getState().user !== submitter ||
+      !useAuthStore.getState().isAuthenticated
+    ) {
+      return;
+    }
+    if (result.ok) {
+      openRatingModal(null);
+      Alert.alert('Review Submitted', 'Thank you for sharing your review on RoomMitra.');
+    } else if (result.duplicate) {
+      openRatingModal(null);
+      Alert.alert('Already Reviewed', result.error);
     }
   };
 
@@ -141,8 +171,8 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
                 <Text style={styles.sub}>{resolvedSubtitle}</Text>
               </View>
               <Pressable
-                disabled={submitting}
-                style={[styles.closeBtn, submitting && styles.closeBtnDisabled]}
+                disabled={isSubmitting}
+                style={[styles.closeBtn, isSubmitting && styles.closeBtnDisabled]}
                 onPress={handleClose}
                 accessibilityRole="button"
                 accessibilityLabel="Close rating modal"
@@ -160,20 +190,26 @@ export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
             <ReviewComposer
               targetType={targetType}
               stars={stars}
-              onChangeStars={setStars}
+              onChangeStars={(val) => {
+                submission.clearError();
+                setStars(val);
+              }}
               availableTags={availableTags}
               selectedTags={tags}
               onToggleTag={toggleTag}
               note={note}
-              onChangeNote={setNote}
-              onSubmit={handleSubmit}
-              submitting={submitting}
+              onChangeNote={(val) => {
+                submission.clearError();
+                setNote(val);
+              }}
+              onSubmit={() => void handleSubmit()}
+              submitting={isSubmitting}
               eligible={composerEligible}
               ineligibleReason={composerIneligibleReason}
-              isOwner={isOwner}
-              hasExistingReview={hasExistingReview}
+              isOwner={composerIsOwner}
+              hasExistingReview={composerHasExisting}
               validationError={validationError}
-              submissionError={submissionError}
+              submissionError={composerError}
             />
 
             <ReviewsSection

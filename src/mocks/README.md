@@ -74,6 +74,22 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
   with `targetType`, `targetId`, `stars`, `feedbackTags`, and `isVerifiedStay` — always `false`
   for `MESS` reviews), honor `empty` and error scenarios, and return `avgRating: 0.0`,
   `totalCount: 0`, and five zeroed buckets for listings with `reviewCount: 0`.
+- Authenticated `submitReview` enforces ownership checks, one-review-per-user-per-target
+  (`DUPLICATE_REQUEST`), input validation (`1..5` stars, `<= 8` unique tags `<= 40` chars,
+  `<= 1000` char note), server-derived `isVerifiedStay` (requiring a qualifying `CONFIRMED`,
+  `ACCEPTED`, or `COMPLETED` visit for `ROOM`, always `false` for `MESS`), aggregate updates,
+  and preference-gated `LISTING_UPDATED` owner notifications. Unresolved backend gaps:
+  `messDetail` lacks `postedByUserId`/`isOwnedByCurrentUser`, `roomReviews`/`messReviews` lack
+  `reviewerUserId`/`isOwnReview`, and there is no backend feedback-tag catalogue query.
+- Authenticated `reportContent` supports `ROOM_LISTING`, `MESS_LISTING`, and `REVIEW` targets,
+  validates UUIDs, the five contract reasons (`FAKE_LISTING`, `INCORRECT_INFO`,
+  `NO_LONGER_AVAILABLE`, `ABUSIVE_REVIEW`, `MISLEADING`), and optional `details` up to `1000`
+  characters, checks target existence (`NOT_FOUND`), persists reports as `OPEN` per user, and
+  enforces duplicate `OPEN` report protection (`DUPLICATE_REQUEST`) while allowing new reports
+  once prior reports reach `REVIEWED` or `ACTIONED`. No `REPORT_REVIEWED` notifications or
+  moderation workflows are triggered on submission. Unresolved backend/contract gap: no
+  target-specific reason compatibility rules are defined, so all five reasons are accepted for
+  all three target types.
 - The indicator's My Listings link opens the existing `/list` route, which currently has no
   Profile link. No new route or production navigation was added.
 
@@ -220,3 +236,31 @@ Enquiry retry keys are held in memory per authenticated session, including acros
 They do not survive an app restart or a replacement session. The contract supplies no enquiry lookup
 by submission key; ambiguous failures and conflicts cannot be reconciled automatically. Backend
 verification must confirm authenticated ownership, AVAILABLE checks and atomic idempotency.
+
+## Phase 6 Mock Mode consolidation (Tasks 6.01–6.12)
+
+### Nine-contract operation & scenario matrix
+
+| Contract | Mock implementation | Supported scenarios | Unsupported / backend-only |
+|---|---|---|---|
+| `notifications` | Audience filter (`ALL`/`TENANT`/`LISTER`), newest-first sort, max 50 rows, active-user scoped | `success`, `empty`, `slow`, `network`, `validation`, `unauthorized`, `forbidden` | Unread counts beyond the latest 50 rows |
+| `markAllNotificationsRead` | Marks all notifications `isRead: true` for active user; preserves unread state for other users | `success`, `slow`, `network`, `unauthorized`, `forbidden` | Multi-device concurrent read sync |
+| `notificationPreferences` | Per-user defaults (`inquiryAlertsEnabled: true`, `listingChangeAlertsEnabled: true`, `newListingAlertsEnabled: false`) | `success`, `slow`, `network`, `unauthorized`, `forbidden` | Cross-device preference sync |
+| `updateNotificationPreferences` | Strict 3-boolean validation; preserves existing notification history | `success`, `slow`, `network`, `validation`, `unauthorized`, `forbidden` | Server-side push suppression enforcement |
+| `/user/queue/notifications` | Socket-free `emitMockNotification` gated by user preferences & active session; deduplicated by ID | `success`, `duplicate-event`, `transport-interruption` | Real STOMP broker TLS/heartbeat/token refresh |
+| `roomReviews` | Seeded + `submittedMockReviews`, 5-bucket distribution, `avgRating`, `totalCount`, UUID & timestamp validation | `success`, `empty`, `slow`, `network`, `validation`, `not-found`, `unauthorized` | `reviewerUserId` / `isOwnReview`, tag catalogue query |
+| `messReviews` | Seeded + `submittedMockReviews`, `isVerifiedStay: false` always, zeroed 5 buckets on `empty` | `success`, `empty`, `slow`, `network`, `validation`, `not-found`, `unauthorized` | `reviewerUserId` / `isOwnReview`, mess ownership fields |
+| `submitReview` | Ownership checks (`FORBIDDEN`), 1-review-per-user-per-target (`DUPLICATE_REQUEST`), qualifying visit `isVerifiedStay`, aggregate updates, preference-gated `LISTING_UPDATED` | `success`, `slow`, `network`, `validation`, `not-found`, `unauthorized`, `forbidden` | Server feedback-tag catalogue enforcement |
+| `reportContent` | Target existence checks (`ROOM_LISTING`/`MESS_LISTING`/`REVIEW`), UUID/reason/`details<=1000` validation, persistent `OPEN` records, duplicate `OPEN` block (`DUPLICATE_REQUEST`), allows re-report after `REVIEWED`/`ACTIONED` | `success`, `slow`, `network`, `validation`, `not-found`, `unauthorized`, `forbidden` | Moderation workflow / `REPORT_REVIEWED` generation, target-reason compatibility rules |
+
+### Fixture, reset, and session isolation semantics
+- `resetMockDatabase()` increments `generation`, re-clones `mockData`, clears `notificationPrefs`, `submittedMockReviews`, `mockReviewOwners`, `mockReports`, and calls `resetMockMessages()`.
+- `applyAuthPayload()` clears sensitive resource drafts (`clearAllSensitiveDrafts()`) when replacing an active authenticated non-guest session, ensuring same-account reauthentication isolation alongside `sessionEpoch` and modal `openSeq` guards.
+- No `REPORT_REVIEWED` notifications are emitted on `reportContent` submission; no administrative moderation actions exist in Mock Mode.
+
+### Future Phase 6 manual verification checklist (NOT RUN)
+1. Notifications Center: load `ALL`/`TENANT`/`LISTER` tabs, verify newest-first ordering (max 50), test `Mark All Read` optimistic update and failure rollback while preserving incoming push notifications, verify Inbox unread badge remains independent.
+2. Preferences: verify switches stay disabled until hydrated, toggle preferences rapidly to confirm serialized queue + rollback on error + history preservation.
+3. STOMP push: emit mock notification matching active conversation (banner suppressed, unread/list updated) vs different conversation (banner shown, tap navigates by priority).
+4. Reviews: open room and mess details, verify 5-bucket distribution and empty states, submit room review (verify `DUPLICATE_REQUEST` handling, aggregate refresh, and blocked self-review), confirm mess review submission remains disabled until backend ownership fields exist.
+5. Reporting: report `ROOM_LISTING`, `MESS_LISTING`, and `REVIEW` targets; verify `VALIDATION_ERROR`, `NOT_FOUND`, `DUPLICATE_REQUEST`, dismiss/reopen stale-response guard, and logout/account-switch draft cleanup.

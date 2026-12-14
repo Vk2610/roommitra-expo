@@ -98,6 +98,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   applyAuthPayload: async (payload, options) => {
+    if (get().isAuthenticated && !get().isGuest) {
+      clearAllSensitiveDrafts();
+    }
     await tokenStorage.saveTokens(payload.accessToken, payload.refreshToken);
     syncUserCity(payload.user);
     set({

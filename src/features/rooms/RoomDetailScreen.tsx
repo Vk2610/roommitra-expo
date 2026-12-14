@@ -1,6 +1,6 @@
 import { useDirectEnquiry } from '../inbox/useDirectEnquiry';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { PublicImage } from '@/src/components/media/PublicImage';
@@ -24,8 +24,10 @@ import { type Cost, roomApi, toRoom } from './roomApi';
 import { useRoomResource } from './useRoomResource';
 import { VerificationBadgeNote } from './VerificationBadgeNote';
 import { ReviewsSection } from '../reviews/ReviewsSection';
-import { useReviews } from '../reviews/reviewResource';
-import { ReviewsSection } from '../reviews/ReviewsSection';
+import { useReviews, useReviewSubmission } from '../reviews/reviewResource';
+import { ReportContentModal } from '../reports/ReportContentModal';
+import { useReportResource, useReportSubmission } from '../reports/reportResource';
+import { type ReportReason, type ReportTargetType } from '../reports/types';
 import { ScheduleVisitSheet } from './components/ScheduleVisitSheet';
 import { VisitBookingConfirmation } from './components/VisitBookingConfirmation';
 import { useVisitBooking } from './useVisitBooking';
@@ -104,6 +106,78 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   const booking = useVisitBooking(listing, id ?? '');
   const enquiry = useDirectEnquiry(listing, id ?? '');
   const currentUser = useAuthStore((s) => s.user);
+  const roomOwnerUserId = resource.data?.roomDetail.listing.postedByUserId ?? null;
+  const isRoomOwner =
+    roomOwnerUserId && currentUser?.id ? roomOwnerUserId === currentUser.id : null;
+  const reviewSubmission = useReviewSubmission('ROOM', id ?? null, { isOwner: isRoomOwner });
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: ReportTargetType;
+    targetId: string;
+    targetLabel?: string | null;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<ReportReason | null>(null);
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportToast, setReportToast] = useState<string | null>(null);
+  const reportSubmission = useReportSubmission(
+    reportTarget?.targetType ?? null,
+    reportTarget?.targetId ?? null
+  );
+  const reportOwner = useReportResource((s) => s.owner);
+  const reportOpenSeqRef = useRef(0);
+  const activeReportContextRef = useRef<{
+    listingId: string | null;
+    userId: string | null;
+    reportOwner: typeof reportOwner;
+    targetType: ReportTargetType | null;
+    targetId: string | null;
+    openSeq: number;
+  }>({
+    listingId: id ?? null,
+    userId: currentUser?.id ?? null,
+    reportOwner,
+    targetType: null,
+    targetId: null,
+    openSeq: 0,
+  });
+  activeReportContextRef.current = {
+    listingId: id ?? null,
+    userId: currentUser?.id ?? null,
+    reportOwner,
+    targetType: reportTarget?.targetType ?? null,
+    targetId: reportTarget?.targetId ?? null,
+    openSeq: reportOpenSeqRef.current,
+  };
+
+  const openReportModal = (
+    targetType: ReportTargetType,
+    targetId: string,
+    targetLabel?: string | null
+  ) => {
+    reportOpenSeqRef.current += 1;
+    reportSubmission.clearError();
+    setReportTarget({ targetType, targetId, targetLabel });
+    setReportReason(null);
+    setReportDetails('');
+  };
+
+  const dismissReport = () => {
+    reportOpenSeqRef.current += 1;
+    reportSubmission.clearError();
+    setReportTarget(null);
+    setReportReason(null);
+    setReportDetails('');
+  };
+
+  useEffect(() => {
+    dismissReport();
+    setReportToast(null);
+  }, [id, currentUser?.id, reportOwner]);
+
+  useEffect(() => {
+    if (!reportToast) return;
+    const timer = setTimeout(() => setReportToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [reportToast]);
 
   if (!item || !listing) {
     return (
@@ -190,6 +264,11 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      {reportToast ? (
+        <View style={styles.reportToastBanner} accessibilityLiveRegion="polite">
+          <Text style={styles.reportToastText}>{reportToast}</Text>
+        </View>
+      ) : null}
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollBody}>
         {/* Hero Gallery */}
         <View style={styles.hero}>
@@ -252,7 +331,10 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
                 <Text style={styles.lightBadgeText}>Verified</Text>
               </View>
             ) : null}
-            <Pressable style={styles.rateBadge} onPress={() => openRatingModal(item.id)}>
+            <Pressable
+              style={styles.rateBadge}
+              onPress={() => openRatingModal(item.id, roomOwnerUserId)}
+            >
               <StarIcon size={11} color={gray[900]} />
               <Text style={styles.lightBadgeText}>
                 {item.rating} ({item.reviews}) · Rate
@@ -515,19 +597,24 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
             error={reviewsState.error}
             onRetry={reviewsState.retry}
             emptyMessage="Verified stay reviews will appear here."
-            canCompose={false}
+            canCompose={reviewSubmission.eligible}
+            onPressCompose={() => openRatingModal(item.id, roomOwnerUserId)}
+            onReportReview={(review) => {
+              openReportModal('REVIEW', review.id, `Review by ${review.reviewerName}`);
+            }}
           />
 
           {/* Report Suspicious Listing (SRS 4.6) */}
           <Pressable
-            style={styles.reportBtn}
-            onPress={() =>
-              Alert.alert(
-                'Report Listing',
-                'Thank you. Suspicious or outdated listing reports are logged for manual review.'
-              )
-            }>
-            <Text style={styles.reportText}>Report incorrect or unavailable listing</Text>
+            style={[styles.reportBtn]}
+            onPress={() => {
+              openReportModal('ROOM_LISTING', item.id, item.title);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Report incorrect or unavailable listing">
+            <View>
+              <Text style={styles.reportText}>Report incorrect or unavailable listing</Text>
+            </View>
           </Pressable>
         </View>
       </ScrollView>
@@ -603,12 +690,85 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
           onClose={booking.closeConfirmation}
         />
       ) : null}
+      <ReportContentModal
+        visible={Boolean(reportTarget)}
+        targetType={reportTarget?.targetType ?? null}
+        targetId={reportTarget?.targetId ?? null}
+        targetLabel={reportTarget?.targetLabel ?? null}
+        selectedReason={reportReason}
+        details={reportDetails}
+        onSelectReason={(reason) => {
+          setReportReason(reason);
+          reportSubmission.clearError();
+        }}
+        onChangeDetails={(value) => {
+          setReportDetails(value);
+          reportSubmission.clearError();
+        }}
+        onSubmit={async () => {
+          if (!reportTarget || !reportReason) return;
+          const snapshotTarget = reportTarget;
+          const snapshotUserId = currentUser?.id ?? null;
+          const snapshotOwner = reportOwner;
+          const snapshotListingId = id ?? null;
+          const snapshotOpenSeq = reportOpenSeqRef.current;
+          const result = await reportSubmission.submit({
+            targetType: snapshotTarget.targetType,
+            targetId: snapshotTarget.targetId,
+            reason: reportReason,
+            details: reportDetails,
+            reviewContext:
+              snapshotTarget.targetType === 'REVIEW'
+                ? { targetType: 'ROOM', targetId: item.id }
+                : null,
+          });
+          const live = activeReportContextRef.current;
+          if (
+            live.userId !== snapshotUserId ||
+            live.reportOwner !== snapshotOwner ||
+            live.listingId !== snapshotListingId ||
+            live.targetType !== snapshotTarget.targetType ||
+            live.targetId !== snapshotTarget.targetId ||
+            live.openSeq !== snapshotOpenSeq
+          ) {
+            return;
+          }
+          if (
+            result.ok ||
+            result.outcome === 'duplicate' ||
+            result.outcome === 'not_found'
+          ) {
+            dismissReport();
+            setReportToast(result.message);
+          }
+        }}
+        onDismiss={dismissReport}
+        eligible={reportSubmission.eligible}
+        ineligibleReason={reportSubmission.ineligibleReason}
+        submitting={reportSubmission.submitting}
+        submissionError={reportSubmission.submissionError}
+      />
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: gray.white },
+  reportToastBanner: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: gray[900],
+  },
+  reportToastText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: gray.white,
+    textAlign: 'center',
+  },
   notFound: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   notFoundTitle: { fontSize: 18, fontWeight: '700', color: gray[900] },
   notFoundMessage: { fontSize: 13, color: gray[500], marginTop: 6, textAlign: 'center' },
