@@ -95,3 +95,39 @@ export function isMessListingId(id: string | null | undefined): id is string {
 export function messPhoneUri(phone: string | null): string | null {
   return phone && /^\+91[6-9]\d{9}$/.test(phone) ? `tel:${phone}` : null;
 }
+export type MessEnquiryType = 'TRIAL_MEAL' | 'MONTHLY_TIFFIN';
+export interface MessEnquirySubmitPayload {
+  messId: string;
+  enquiryType: MessEnquiryType;
+  message?: string;
+}
+export interface MessEnquiryVariables extends Omit<MessEnquirySubmitPayload, 'message'> {
+  message?: string | null;
+  idempotencyKey: string;
+}
+export interface MessEnquiry {
+  id: string;
+  messId: string;
+  enquiryType: MessEnquiryType;
+  message: string | null;
+  createdAt: string;
+}
+
+export interface MyMessListing extends MessDetailListing {
+  isOwnedByCurrentUser: boolean;
+}
+
+export type MessListing = MyMessListing;
+
+export interface UpdateMessInput {
+  timings?: string;
+  dailyRate?: number;
+  monthlyTiffinRate?: number;
+  menuHighlight?: string;
+}
+
+// API 4's documented response selection does not include photos or detail-only fields.
+export type UpdatedMessListing = Omit<MessSearchListing, 'photos'>;
+export interface UpdateMessVariables extends UpdateMessInput {
+  id: string;
+}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal, View, Text, Pressable, ScrollView, Linking, StyleSheet } from 'react-native';
 import { gray } from '../../theme/colors';
 import { brand } from '../../theme/brandVariables';
@@ -12,15 +12,56 @@ import {
   messPhoneUri,
   type MessDetailListing,
 } from '../../features/mess/types';
+import {
+  MessEnquirySheet,
+  type MessEnquirySubmitPayload,
+} from '../../features/mess/MessEnquirySheet';
 import { useMessDetail } from '../../features/mess/useMessDetail';
+import { acknowledgeMessEnquiry, useMessEnquirySubmission } from '../../features/mess/useMessEnquirySubmission';
 
-export const MessDetailModal: React.FC = () => {
+export interface MessDetailModalProps {
+  onSubmitEnquiry?: (payload: MessEnquirySubmitPayload) => Promise<void> | void;
+}
+
+export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
+  const onSubmitEnquiry = props?.onSubmitEnquiry;
   const { selectedMessId, openMessDetail } = useFilterStore();
   const detail = useMessDetail(selectedMessId);
+  const [enquirySheetOpen, setEnquirySheetOpen] = useState(false);
+  const [enquirySubmitting, setEnquirySubmitting] = useState(false);
+  const [enquiryToast, setEnquiryToast] = useState<string | null>(null);
+  const submitEnquiry = useMessEnquirySubmission(selectedMessId, enquirySheetOpen);
+
+  useEffect(() => {
+    setEnquirySheetOpen(false);
+    setEnquirySubmitting(false);
+    setEnquiryToast(null);
+  }, [selectedMessId]);
+
+  useEffect(() => {
+    if (!enquiryToast) return;
+    const timer = setTimeout(() => {
+      setEnquiryToast(null);
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [enquiryToast]);
+
   if (!selectedMessId) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => openMessDetail(null)}>
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={() => {
+        if (enquirySheetOpen) {
+          if (!enquirySubmitting) {
+            setEnquirySheetOpen(false);
+          }
+          return;
+        }
+        openMessDetail(null);
+      }}>
       <Pressable style={styles.backdrop} onPress={() => openMessDetail(null)}>
         <Pressable style={styles.card} onPress={() => {}}>
           <View style={styles.modalHeader}>
@@ -33,6 +74,11 @@ export const MessDetailModal: React.FC = () => {
               <CloseIcon size={14} color={gray[900]} />
             </Pressable>
           </View>
+          {enquiryToast ? (
+            <View style={styles.toastBanner} accessibilityLiveRegion="polite">
+              <Text style={styles.toastText}>{enquiryToast}</Text>
+            </View>
+          ) : null}
           <ScrollView key={selectedMessId} style={styles.scroll} contentContainerStyle={styles.scrollContent}>
             {detail.loading ? (
               <View accessibilityLabel="Loading mess details" accessibilityState={{ busy: true }}>
@@ -60,17 +106,42 @@ export const MessDetailModal: React.FC = () => {
                 </Pressable>
               </View>
             ) : detail.data ? (
-              <MessDetailContent key={detail.data.id} mess={detail.data} />
+              <MessDetailContent
+                key={detail.data.id}
+                mess={detail.data}
+                onPressEnquire={() => {
+                  setEnquiryToast(null);
+                  setEnquirySheetOpen(true);
+                }}
+              />
             ) : null}
           </ScrollView>
         </Pressable>
       </Pressable>
+
+      <MessEnquirySheet
+        visible={enquirySheetOpen && Boolean(detail.data)}
+        mess={detail.data ?? null}
+        useModal={false}
+        onClose={() => setEnquirySheetOpen(false)}
+        onSubmittingChange={setEnquirySubmitting}
+        onSubmit={onSubmitEnquiry ?? submitEnquiry}
+        onSuccess={(payload) => {
+          acknowledgeMessEnquiry(payload);
+          if (detail.data) {
+            setEnquiryToast(`Enquiry sent to ${detail.data.name}!`);
+          }
+        }}
+      />
     </Modal>
   );
 };
 
 // Remounts for a different listing and after loading/session changes, resetting the gallery.
-const MessDetailContent: React.FC<{ mess: MessDetailListing }> = ({ mess }) => {
+const MessDetailContent: React.FC<{
+  mess: MessDetailListing;
+  onPressEnquire: () => void;
+}> = ({ mess, onPressEnquire }) => {
   const [idx, setIdx] = useState(0);
   const [callError, setCallError] = useState<string | null>(null);
   const photos = mess.photos;
@@ -186,11 +257,11 @@ const MessDetailContent: React.FC<{ mess: MessDetailListing }> = ({ mess }) => {
           </>
         ) : null}
         <Pressable
-          style={[styles.cta, styles.disabledCta]}
-          disabled
+          style={styles.cta}
+          onPress={onPressEnquire}
           accessibilityRole="button"
-          accessibilityState={{ disabled: true }}>
-          <Text style={styles.ctaText}>Enquire Tiffin / Trial Meal — Coming soon</Text>
+          accessibilityLabel="Enquire Now">
+          <Text style={styles.ctaText}>Enquire Now</Text>
         </Pressable>
       </View>
     </>
@@ -208,7 +279,20 @@ const styles = StyleSheet.create({
   scrollContent: { paddingBottom: 12 },
   skeletonLine: { height: 16, borderRadius: 6, backgroundColor: gray[200], marginVertical: 5 },
   fieldLabel: { fontWeight: '700', color: gray[900] },
-  disabledCta: { opacity: 0.5 },
+  toastBanner: {
+    marginHorizontal: 14,
+    marginBottom: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: gray[900],
+  },
+  toastText: {
+    color: gray.white,
+    fontSize: 12.5,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(24,24,27,0.56)',

@@ -8,9 +8,72 @@ import {
   type SearchMessesVariables,
   type CreateMessInput,
   type CreatedMessListing,
+  type MessEnquiry,
+  type MessEnquiryVariables,
+  type MyMessListing,
+  type UpdatedMessListing,
+  type UpdateMessInput,
+  type UpdateMessVariables,
 } from './types';
 import { isMockMode } from '@/src/mocks/mockConfig';
 import { normalizeCreateMessInput, MessPublicationValidationError } from './messPublication';
+import { normalizeMessEnquiry } from './messEnquiry';
+import {
+  MessManagementResponseError,
+  normalizeUpdateMessInput,
+  readMyMessListing,
+  readUpdatedMessListing,
+} from './messManagement';
+
+// PROPOSED / BACKEND CONFIRMATION REQUIRED: not part of the supplied Phase 4 contract.
+export const MY_MESS_LISTINGS_QUERY = `
+  query MyMessListings {
+    myMessListings {
+      id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
+      menuHighlight mealPlans subscriptionDetails contactPhone avgRating reviewCount
+      photos { id imageUrl label uploadedBy displayOrder }
+      createdAt isOwnedByCurrentUser
+    }
+  }
+`;
+
+// API 4: keep the documented scalar arguments and response selection unchanged.
+export const UPDATE_MESS_LISTING_MUTATION = `
+  mutation UpdateMessListing(
+    $id: ID!, $timings: String, $dailyRate: Int,
+    $monthlyTiffinRate: Int, $menuHighlight: String
+  ) {
+    updateMessListing(
+      id: $id, timings: $timings, dailyRate: $dailyRate,
+      monthlyTiffinRate: $monthlyTiffinRate, menuHighlight: $menuHighlight
+    ) {
+      id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
+      menuHighlight avgRating reviewCount createdAt
+    }
+  }
+`;
+
+export const ENQUIRE_MESS_MUTATION = `
+  mutation EnquireMess(
+    $messId: ID!
+    $enquiryType: MessEnquiryType!
+    $message: String
+    $idempotencyKey: String!
+  ) {
+    enquireMess(
+      messId: $messId
+      enquiryType: $enquiryType
+      message: $message
+      idempotencyKey: $idempotencyKey
+    ) {
+      id
+      messId
+      enquiryType
+      message
+      createdAt
+    }
+  }
+`;
 
 export const SEARCH_MESSES_QUERY = `
   query SearchMesses($city: String, $query: String, $dietType: DietType) {
@@ -60,7 +123,9 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
   } catch (error) {
     if (
       isGraphQLApiError(error) &&
-      (error.errorCode === 'UNAUTHENTICATED' || error.httpStatus === 401) &&
+      (error.errorCode === 'UNAUTHENTICATED' ||
+        error.errorCode === 'UNAUTHORIZED' ||
+        error.httpStatus === 401) &&
       useAuthStore.getState().user === session
     ) {
       try {
@@ -74,6 +139,74 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
 }
 
 export const messApi = {
+  async myListings(): Promise<MyMessListing[]> {
+    const data = await authenticatedMessRequest<{ myMessListings: unknown }, Record<string, never>>(
+      MY_MESS_LISTINGS_QUERY,
+      {}
+    );
+    if (!Array.isArray(data?.myMessListings))
+      throw new MessManagementResponseError(
+        'Invalid My Mess response. Backend support for myMessListings and isOwnedByCurrentUser is required.'
+      );
+    const listings = data.myMessListings.map(readMyMessListing);
+    if (listings.some((listing) => listing.isOwnedByCurrentUser !== true))
+      throw new MessManagementResponseError(
+        'My Mess returned a listing without confirmed ownership. Editing is disabled.'
+      );
+    if (new Set(listings.map((listing) => listing.id)).size !== listings.length)
+      throw new MessManagementResponseError(
+        'My Mess returned duplicate listing IDs. Please retry.'
+      );
+    return listings.sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id)
+    );
+  },
+  async update(id: string, input: UpdateMessInput): Promise<UpdatedMessListing> {
+    if (!isMessListingId(id))
+      throw new GraphQLApiError('Invalid mess listing ID.', { errorCode: 'VALIDATION_ERROR' });
+    let patch: UpdateMessInput;
+    try {
+      patch = normalizeUpdateMessInput(input);
+    } catch (error) {
+      throw new GraphQLApiError(error instanceof Error ? error.message : 'Invalid mess updates.', {
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+    const data = await authenticatedMessRequest<
+      { updateMessListing: unknown },
+      UpdateMessVariables
+    >(UPDATE_MESS_LISTING_MUTATION, { id, ...patch });
+    return readUpdatedMessListing(data?.updateMessListing, id, patch);
+  },
+  async enquire(input: MessEnquiryVariables): Promise<MessEnquiry> {
+    let variables: MessEnquiryVariables;
+    try {
+      variables = normalizeMessEnquiry(input);
+    } catch (error) {
+      throw new GraphQLApiError(error instanceof Error ? error.message : 'Invalid enquiry.', {
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+    const data = await authenticatedMessRequest<{ enquireMess: MessEnquiry }, MessEnquiryVariables>(
+      ENQUIRE_MESS_MUTATION,
+      variables
+    );
+    const result = data?.enquireMess;
+    if (
+      !result ||
+      !isMessListingId(result.id) ||
+      result.messId !== variables.messId ||
+      result.enquiryType !== variables.enquiryType ||
+      result.message !== (variables.message ?? null) ||
+      typeof result.createdAt !== 'string' ||
+      !Number.isFinite(Date.parse(result.createdAt))
+    ) {
+      throw new GraphQLApiError('Enquiry could not be confirmed. Retry with the same message.', {
+        errorCode: 'INTERNAL_ERROR',
+      });
+    }
+    return result;
+  },
   async create(input: CreateMessInput): Promise<CreatedMessListing> {
     let normalized: CreateMessInput;
     try {

@@ -111,8 +111,9 @@ function detailHarness(initialId = A) {
     user = { id: 'user-a' };
   const auth = (select) => select({ user });
   auth.getState = () => ({ user });
-  const store = {
-    getState: () => ({
+  const store = (select) => select(store.getState());
+  store.getState = () => ({
+      messDiscoveryRevision: 0,
       selectedMessId: selectedId,
       openMessDetail(next) {
         selectedId = next;
@@ -121,8 +122,7 @@ function detailHarness(initialId = A) {
       refreshMessDiscovery(notice) {
         notices.push(notice);
       },
-    }),
-  };
+    });
   const { useMessDetail } = load('src/features/mess/useMessDetail.ts', {
     react: runner.react,
     './types': types,
@@ -316,7 +316,9 @@ function modalHarness(detailState) {
     },
     '../media/PublicImage': { PublicImage: 'PublicImage' },
     '../../features/mess/types': types,
+    '../../features/mess/MessEnquirySheet': { MessEnquirySheet: 'MessEnquirySheet' },
     '../../features/mess/useMessDetail': { useMessDetail: () => state },
+    '../../features/mess/useMessEnquirySubmission': { useMessEnquirySubmission: () => async () => {}, acknowledgeMessEnquiry() {} },
   });
   function render() {
     const outer = MessDetailModal();
@@ -370,8 +372,9 @@ test('complete detail rendering includes plans, terms, ratings, timing, prices, 
   const enquiry = flatten(h.view.content).find(
     (node) => node.type === 'Pressable' && text(node).includes('Enquire')
   );
-  assert.equal(enquiry.props.disabled, true);
-  assert.equal(enquiry.props.onPress, undefined);
+  assert.equal(text(enquiry).trim(), 'Enquire Now');
+  assert.equal(Boolean(enquiry.props.disabled), false);
+  assert.equal(typeof enquiry.props.onPress, 'function');
 });
 
 test('nullable/blank fields and invalid contact numbers are omitted', () => {

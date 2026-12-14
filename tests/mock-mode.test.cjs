@@ -487,8 +487,6 @@ test('unsupported production features fail explicitly instead of inventing opera
   await h.boot();
   const client = h.load('src/lib/graphqlClient.ts');
   for (const operation of [
-    'enquireMess',
-    'updateMessListing',
     'deleteRoomListing',
     'conversations',
   ]) {
@@ -893,4 +891,175 @@ test('lost mock publication response retries through the submission hook without
   );
   assert.equal(h.requests.length, 0);
   runner.unmount();
+});
+
+function enquiryVariables(h, extra = {}) {
+  return {messId:h.api.mockSnapshot().messes[0].id, enquiryType:'TRIAL_MEAL',
+    idempotencyKey:'90000000-0000-4000-8000-000000000777', ...extra};
+}
+
+test('mock enquiries store both types with exact public receipt, internal ownership, idempotency and fixture reset; zero network', async () => {
+  const h=harness(); await h.boot();
+  const before=plain(h.api.mockSnapshot().enquiries);
+  for (const [index,enquiryType] of ['TRIAL_MEAL','MONTHLY_TIFFIN'].entries()) {
+    const input=enquiryVariables(h,{enquiryType,idempotencyKey:`90000000-0000-4000-8000-00000000077${index}`,message:'  Lunch please  '});
+    const result=await h.mess.enquire(input), retry=await h.mess.enquire(input);
+    assert.deepEqual(plain(retry),plain(result));
+    assert.deepEqual(Object.keys(result).sort(),['createdAt','enquiryType','id','messId','message'].sort());
+    assert.match(result.id,/^[0-9a-f-]{36}$/);
+    assert.equal(result.message,'Lunch please');
+    const stored=h.api.mockSnapshot().enquiries.find(e=>e.id===result.id);
+    assert.equal(stored.userId,h.auth.getState().user.id);
+    assert.equal(stored.enquiryType,enquiryType);
+    await assert.rejects(h.mess.enquire({...input,message:'Changed'}),e=>e.errorCode==='DUPLICATE_REQUEST');
+  }
+  assert.equal(h.api.mockSnapshot().enquiries.length,before.length+2);
+  h.api.resetMockDatabase();
+  assert.deepEqual(plain(h.api.mockSnapshot().enquiries),before);
+  await h.mess.enquire(enquiryVariables(h));
+  assert.equal(h.api.mockSnapshot().enquiries.length,before.length+1);
+  assert.equal(h.requests.length,0);
+});
+
+test('mock enquiry requires active session, validates raw scalar variables and rejects another user key', async () => {
+  const h=harness(); await h.boot();
+  const client=h.load('src/lib/graphqlClient.ts');
+  const query=h.load('src/features/mess/messApi.ts').ENQUIRE_MESS_MUTATION;
+  const input=enquiryVariables(h);
+  for(const changes of [{messId:'bad'},{idempotencyKey:'bad'},{enquiryType:'OTHER'},{message:'x'.repeat(1001)},{message:42}])
+    await assert.rejects(client.graphqlRequest(query,{...input,...changes},{requiresAuth:true}),e=>e.errorCode==='VALIDATION_ERROR');
+  await h.mess.enquire(input);
+  const authApi=h.load('src/features/auth/api/authApi.ts').authApi;
+  const next=await authApi.register({name:'Enquirer',email:'enquirer@roommitra.example',phone:'9000000005',password:'MockPassword123',role:'TENANT'});
+  await h.auth.getState().applyAuthPayload(next);
+  await assert.rejects(h.mess.enquire(input),e=>e.errorCode==='DUPLICATE_REQUEST');
+  await h.auth.getState().logout();
+  await assert.rejects(client.graphqlRequest(query,input,{requiresAuth:true}),e=>e.errorCode==='UNAUTHENTICATED');
+  assert.equal(h.api.mockSnapshot().enquiries.length,3);
+  assert.equal(h.requests.length,0);
+});
+
+test('mock enquiry rejects missing/unavailable listings and scenarios without mutations or network fallback', async () => {
+  const h=harness(); await h.boot();
+  const seed=h.load('src/mocks/mockData.js').mockData;
+  const input=enquiryVariables(h), count=h.api.mockSnapshot().enquiries.length;
+  await assert.rejects(h.mess.enquire({...input,messId:'90000000-0000-4000-8000-000000009999'}),e=>e.errorCode==='NOT_FOUND');
+  seed.messStatuses[input.messId]='SUSPENDED';
+  h.api.resetMockDatabase();
+  await assert.rejects(h.mess.enquire(input),e=>e.errorCode==='NOT_FOUND');
+  seed.messStatuses[input.messId]='AVAILABLE';
+  h.api.resetMockDatabase();
+  h.config.mockConfig.operations=['enquireMess'];
+  for(const [scenario,code] of [['network','NETWORK_ERROR'],['validation','VALIDATION_ERROR'],['not-found','NOT_FOUND'],['forbidden','FORBIDDEN'],['empty','INTERNAL_ERROR'],['unauthorized','UNAUTHENTICATED']]) {
+    h.config.mockConfig.scenario=scenario;
+    await assert.rejects(h.mess.enquire(input),e=>e.errorCode===code);
+    assert.equal(h.api.mockSnapshot().enquiries.length,count);
+  }
+  assert.equal(h.requests.length,0);
+});
+
+test('lost mock enquiry response retries actual hook/client/mock path with same key and one stored enquiry', async () => {
+  const h=harness(); await h.boot();
+  const runner=hookRunner(); h.overrides.react=runner.react;
+  const filter=h.load('src/store/filterStore.ts').useFilterStore;
+  const input=enquiryVariables(h), {idempotencyKey,...payload}=input;
+  filter.getState().openMessDetail(input.messId);
+  const original=h.mess.enquire, submitted=[];
+  let lose=true;
+  const client=h.load('src/lib/graphqlClient.ts');
+  h.mess.enquire=async value=>{
+    submitted.push(value);
+    const response=await original(value);
+    if(lose){lose=false;throw new client.GraphQLApiError('Response lost',{isNetworkError:true});}
+    return response;
+  };
+  const {useMessEnquirySubmission}=h.load('src/features/mess/useMessEnquirySubmission.ts');
+  const submit=runner.run(()=>useMessEnquirySubmission(input.messId,true));
+  await assert.rejects(submit(payload),/could not be confirmed/);
+  assert.equal(h.api.mockSnapshot().enquiries.length,3);
+  await submit(payload);
+  assert.equal(h.api.mockSnapshot().enquiries.length,3);
+  assert.equal(submitted[0].idempotencyKey,submitted[1].idempotencyKey);
+  assert.equal(filter.getState().selectedMessId,input.messId);
+  assert.equal(h.requests.length,0);
+  runner.unmount();
+});
+
+test('actual enquiry sheet submission through hook, authenticated API and mock preserves draft on failure then closes only on confirmation', async () => {
+  const h=harness(); await h.boot();
+  const runner=hookRunner(), jsx=(type,props)=>({type,props});
+  h.overrides.react=runner.react;
+  h.overrides['react/jsx-runtime']={jsx,jsxs:jsx};
+  h.overrides['react-native']={Platform:{OS:'android'},StyleSheet:{create:x=>x},
+    ...Object.fromEntries(['ActivityIndicator','KeyboardAvoidingView','Modal','Pressable','ScrollView','Text','TextInput','View','Image'].map(n=>[n,n]))};
+  h.overrides['@/src/components/common/Icons']={CloseIcon:'CloseIcon'};
+  const {useMessEnquirySubmission}=h.load('src/features/mess/useMessEnquirySubmission.ts');
+  const {MessEnquirySheet}=h.load('src/features/mess/MessEnquirySheet.tsx');
+  const {acknowledgeMessEnquiry}=h.load('src/features/mess/useMessEnquirySubmission.ts');
+  const filter=h.load('src/store/filterStore.ts').useFilterStore;
+  const mess=h.api.mockSnapshot().messes[0];
+  filter.getState().openMessDetail(mess.id);
+  let visible=true,toast=null,closes=0;
+  const render=()=>runner.run(()=>{
+    const submit=useMessEnquirySubmission(mess.id,visible);
+    return MessEnquirySheet({visible,mess,onSubmit:submit,onClose:()=>{visible=false;closes++;},onSuccess:payload=>{acknowledgeMessEnquiry(payload);toast=`Enquiry sent to ${mess.name}!`;}});
+  });
+  const flatten=node=>!node||typeof node!=='object'?[]:Array.isArray(node)?node.flatMap(flatten):[node,...flatten(node.props?.children)];
+  const find=(type,test=()=>true)=>flatten(runner.value).find(n=>n.type===type&&test(n.props));
+  const send=()=>find('Pressable',p=>p.accessibilityLabel==='Send Enquiry');
+  const texts=node=>node==null?'':typeof node!=='object'?String(node):Array.isArray(node)?node.map(texts).join(''):texts(node.props?.children);
+  render();
+  find('Pressable',p=>p.accessibilityRole==='radio').props.onPress();
+  await runner.settle();
+  find('TextInput').props.onChangeText('  Lunch today?  ');
+  await runner.settle();
+  h.config.mockConfig.operations=['enquireMess'];h.config.mockConfig.scenario='network';
+  await send().props.onPress(); await runner.settle();
+  assert.equal(visible,true);assert.equal(toast,null);assert.equal(closes,0);
+  assert.equal(find('TextInput').props.value,'  Lunch today?  ');
+  assert.match(texts(runner.value),/could not be confirmed/);
+  h.config.mockConfig.scenario='slow';
+  const sending=send().props.onPress();
+  const duplicate=send().props.onPress();
+  await Promise.all([sending,duplicate]); await runner.settle();
+  assert.equal(visible,false);assert.equal(closes,1);assert.equal(toast,`Enquiry sent to ${mess.name}!`);
+  assert.equal(h.api.mockSnapshot().enquiries.length,3);
+  assert.equal(h.api.mockSnapshot().enquiries.at(-1).message,'Lunch today?');
+  assert.equal(filter.getState().selectedMessId,mess.id);
+  visible=true;render();
+  assert.equal(find('TextInput').props.value,'');assert.equal(send().props.disabled,true);
+  assert.equal(h.requests.length,0);
+  runner.unmount();
+});
+
+test('remount during a pending enquiry joins the same real mock request without a duplicate; old view remains cancelled', async () => {
+  const h=harness(); await h.boot();
+  let runner=hookRunner();
+  h.overrides.react={useRef:(...args)=>runner.react.useRef(...args),useEffect:(...args)=>runner.react.useEffect(...args)};
+  const {useMessEnquirySubmission}=h.load('src/features/mess/useMessEnquirySubmission.ts');
+  const input=enquiryVariables(h), {idempotencyKey,...payload}=input;
+  h.load('src/store/filterStore.ts').useFilterStore.getState().openMessDetail(input.messId);
+  h.config.mockConfig.operations=['enquireMess'];h.config.mockConfig.scenario='slow';
+  let calls=0;const original=h.mess.enquire;
+  h.mess.enquire=value=>{calls++;return original(value);};
+  const submit=runner.run(()=>useMessEnquirySubmission(input.messId,true));
+  const stale=assert.rejects(submit(payload));
+  runner.unmount();
+  runner=hookRunner();
+  const newSubmit=runner.run(()=>useMessEnquirySubmission(input.messId,true));
+  await newSubmit(payload);await stale;
+  assert.equal(calls,1);assert.equal(h.api.mockSnapshot().enquiries.length,3);assert.equal(h.requests.length,0);
+  runner.unmount();
+});
+
+test('reset invalidates a pending mock enquiry before storage and restores fixtures', async () => {
+  const h=harness();await h.boot();
+  h.config.mockConfig.operations=['enquireMess'];h.config.mockConfig.scenario='slow';
+  const before=plain(h.api.mockSnapshot().enquiries);
+  const pending=h.mess.enquire(enquiryVariables(h));
+  await new Promise(resolve=>setTimeout(resolve,5));
+  h.api.resetMockDatabase();
+  await assert.rejects(pending,e=>e.errorCode==='INTERNAL_ERROR');
+  assert.deepEqual(plain(h.api.mockSnapshot().enquiries),before);
+  assert.equal(h.requests.length,0);
 });

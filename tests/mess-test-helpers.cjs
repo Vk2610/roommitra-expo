@@ -28,6 +28,10 @@ function load(file, dependencies, globals = {}) {
           return { isMockMode: () => false, assertRealSessionSafe() {} };
         if (name === './messPublication' && !(name in dependencies))
           return load('src/features/mess/messPublication.ts', { './types': types });
+        if (name === './messEnquiry' && !(name in dependencies))
+          return load('src/features/mess/messEnquiry.ts', { './types': types });
+        if (name === './messManagement' && !(name in dependencies))
+          return load('src/features/mess/messManagement.ts', { './types': types });
         if (!(name in dependencies)) throw new Error(`Unmocked import: ${name}`);
         return dependencies[name];
       },

@@ -45,6 +45,17 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
 - Mess discovery, full details and direct publication, ordered photos, optional plans/terms/contact fields.
   Publication uses uploaded mock images, records the active user's ownership internally, and reuses
   the UUID for identical retries. A conflicting key or another user's key is rejected.
+- Trial Meal and Monthly Tiffin enquiries use the existing authenticated `enquireMess` mutation.
+  They require an AVAILABLE mess, store internal user ownership, and return only the contracted
+  enquiry receipt. Identical key/payload retries return that receipt; conflicting reuse is rejected.
+  Successful enquiries close the sheet and show its toast while leaving Mess Details open.
+  Network/server failures keep the draft and submission key for safe manual retry.
+- My Posts -> Mess and the existing Edit Mess route now use the shared authenticated GraphQL
+  path. `myMessListings` delegates to the existing current-user retrieval helper; its query and
+  `isOwnedByCurrentUser` field are proposed additions requiring backend confirmation. The documented
+  scalar `updateMessListing` mutation delegates to the existing edit helper, changing only timings,
+  daily rate, monthly tiffin rate and menu highlights. Ownership checks use the active user ID and
+  original creator map, never `postedByRole`. Reset restores the original listing records and owners.
 - Existing profile, room, mess-photo and electricity-bill upload controls keep selection/preview;
   uploads simulate a pending interval and return local image references. Bill verification is
   explicitly fictional and expires after 24 hours.
@@ -69,7 +80,7 @@ operations: ['messDetail'],
 Values: `success` (default, 180ms), `slow` (2500ms), `empty` (collection results), `network`,
 `validation`, `not-found`, `unauthorized`, `forbidden`. `operations: []` applies to all API calls;
 target operation root fields such as `searchRooms`, `createRoomListing`, `createMessListing`, `searchMesses`,
-`messDetail`, or upload keys `upload:room-photos`, `upload:mess-photos`,
+`messDetail`, `enquireMess`, `myMessListings`, `updateMessListing`, or upload keys `upload:room-photos`, `upload:mess-photos`,
 `upload:profile-photo`, `upload:electricity-bill`. Session bootstrap is intentionally independent
 of scenarios so you can reach the UI. Unauthorized scenarios exercise the existing logout/login
 error paths; return to `success` and use Reset data or reload to sign in again.
@@ -86,20 +97,27 @@ change the configured scenario or real persisted tokens.
 Inbox/conversations/messages, notifications, room visit/enquiry records and Trial Meal/Monthly
 Tiffin enquiry records exist in `mockData.js`. `mockMessaging.ts` simulates local incoming/outgoing
 messages for adapter tests without sockets. The app has no implemented Inbox/notification service
-or STOMP connection, so those screens remain placeholders. Mess edit/enquiry mutations and
-listing deletion have no production integrations yet.
+or STOMP connection, so those screens remain placeholders. Listing deletion has no production integration yet.
 No mock-only GraphQL operations or unfinished production features were added for these.
 
 Unknown operations fail explicitly instead of returning success or falling through to a network.
 Mock validation, ownership and room-create idempotency are exercised locally; they do not certify
 backend contract compliance. Use live-backend and Android tests separately when available.
 
+See [Phase 4 backend requirements](../../docs/Phase4_Backend_Integration_Requirements.md) for
+documented operations, proposed schema additions, ownership rules and remaining integration gaps.
+
 ## Verification commands
 
 ```powershell
-node --test tests/mock-mode.test.cjs tests/mess-discovery.test.cjs tests/mess-detail.test.cjs tests/post-mess-api.test.cjs tests/post-mess-ui.test.cjs
+node --test tests/*.test.cjs
 .\node_modules\.bin\tsc.cmd --noEmit --incremental false
 ```
 
 The Node suite mocks native APIs, network transport and SecureStore. It does not start Expo,
 contact a backend or verify an Android device. No WebSocket/STOMP integration exists in this app.
+
+Enquiry retry keys are held in memory per authenticated session, including across sheet remounts.
+They do not survive an app restart or a replacement session. The contract supplies no enquiry lookup
+by submission key; ambiguous failures and conflicts cannot be reconciled automatically. Backend
+verification must confirm authenticated ownership, AVAILABLE checks and atomic idempotency.

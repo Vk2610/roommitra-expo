@@ -7,6 +7,7 @@ import { isMessListingId, type MessDetailListing } from './types';
 
 export function useMessDetail(id: string | null) {
   const session = useAuthStore((s) => s.user);
+  const messRevision = useFilterStore((s) => s.messDiscoveryRevision);
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{
     id: string | null;
@@ -22,6 +23,7 @@ export function useMessDetail(id: string | null) {
     const isCurrent = () =>
       active &&
       useAuthStore.getState().user === session &&
+      useFilterStore.getState().messDiscoveryRevision === messRevision &&
       useFilterStore.getState().selectedMessId === id;
     if (!id) {
       setState({ id, session, loading: false });
@@ -64,7 +66,7 @@ export function useMessDetail(id: string | null) {
     return () => {
       active = false;
     };
-  }, [id, session, revision]);
+  }, [id, session, revision, messRevision]);
 
   const current =
     state.id === id && state.session === session ? state : { id, session, loading: Boolean(id) };

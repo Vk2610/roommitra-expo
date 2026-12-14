@@ -23,6 +23,7 @@ export interface MockSeed {
   messes: MessDetailListing[];
   roomOwners: Record<string, string>;
   messOwners: Record<string, string>;
+  messStatuses: Record<string, 'AVAILABLE' | 'SUSPENDED' | 'UNAVAILABLE'>;
   savedRoomIds: string[];
   recentSearches: string[];
   conversations: MockConversation[];
@@ -34,6 +35,7 @@ export interface MockSeed {
     userId: string;
     enquiryType: 'TRIAL_MEAL' | 'MONTHLY_TIFFIN';
     message: string | null;
+    createdAt: string;
   }[];
   roomEnquiries: { id: string; listingId: string; userId: string; message: string }[];
   credentials: { email: string; password: string; otp: string };

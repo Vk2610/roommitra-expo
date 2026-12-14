@@ -6,8 +6,17 @@ import { mockData } from './mockData';
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockTokens } from './mockAuth';
 import { resetMockMessages } from './mockMessaging';
-import type { CreateMessInput, CreatedMessListing } from '../features/mess/types';
-import { normalizeCreateMessInput } from '../features/mess/messPublication';
+import type {
+  CreateMessInput,
+  CreatedMessListing,
+  MessDetailListing,
+  MessEnquiry,
+  MessEnquiryVariables,
+  MyMessListing,
+  UpdateMessInput,
+} from '../features/mess/types';
+import { GRAPHQL_INT_MAX, normalizeCreateMessInput } from '../features/mess/messPublication';
+import { normalizeMessEnquiry } from '../features/mess/messEnquiry';
 
 export class MockApiError extends Error {
   constructor(
@@ -26,6 +35,7 @@ let nextId = 1000;
 let generation = 0;
 const idempotency = new Map<string, { signature: string; result: ApiRoom }>();
 const messIdempotency = new Map<string, { ownerId: string; signature: string; result: CreatedMessListing }>();
+const enquiryIdempotency = new Map<string, { ownerId: string; signature: string; result: MessEnquiry }>();
 const selectedImages = new Map<string, string>();
 const billTokens = new Map<string, number>();
 const passwords = new Map<string, string>();
@@ -108,6 +118,7 @@ export function resetMockDatabase(): void {
   nextId = 1000;
   idempotency.clear();
   messIdempotency.clear();
+  enquiryIdempotency.clear();
   selectedImages.clear();
   billTokens.clear();
   passwords.clear();
@@ -213,6 +224,18 @@ function ownedRoom(id: unknown): ApiRoom {
   if (db().roomOwners[room.id] !== currentUser().id)
     fail('FORBIDDEN', 'You do not own this mock listing.');
   return room;
+}
+function messById(id: unknown): MessDetailListing {
+  validate(isUuid(id), 'A mess listing UUID is required.');
+  const mess = db().messes.find((item) => item.id === id);
+  if (!mess) fail('NOT_FOUND', 'Mock mess not found.');
+  return mess;
+}
+function ownedMess(id: unknown): MessDetailListing {
+  const mess = messById(id);
+  if (db().messOwners[mess.id] !== currentUser().id)
+    fail('FORBIDDEN', 'You do not own this mock mess listing.');
+  return mess;
 }
 function cost(room: ApiRoom): Cost {
   return {
@@ -406,8 +429,32 @@ function createMess(rawInput: CreateMessInput): CreatedMessListing {
   };
   db().messes.unshift(listing);
   db().messOwners[listing.id] = user.id;
+  db().messStatuses[listing.id] = 'AVAILABLE';
   messIdempotency.set(input.idempotencyKey, { ownerId: user.id, signature, result: clone(listing) });
   return listing;
+}
+
+function enquireMess(raw: MessEnquiryVariables): MessEnquiry {
+  let input: MessEnquiryVariables;
+  try { input = normalizeMessEnquiry(raw); }
+  catch (error) { fail('VALIDATION_ERROR', error instanceof Error ? error.message : 'Invalid enquiry.'); }
+  const user = currentUser();
+  const signature = JSON.stringify(input);
+  const previous = enquiryIdempotency.get(input.idempotencyKey);
+  if (previous) {
+    if (previous.ownerId !== user.id || previous.signature !== signature)
+      fail('DUPLICATE_REQUEST', 'Submission key already belongs to another enquiry.');
+    return clone(previous.result);
+  }
+  if (!db().messes.some(mess => mess.id === input.messId) || db().messStatuses[input.messId] !== 'AVAILABLE')
+    fail('NOT_FOUND', 'Mess listing unavailable.');
+  const result: MessEnquiry = {
+    id: uuid(), messId: input.messId, enquiryType: input.enquiryType,
+    message: input.message ?? null, createdAt: new Date().toISOString(),
+  };
+  db().enquiries.push({ ...result, userId: user.id });
+  enquiryIdempotency.set(input.idempotencyKey, { ownerId: user.id, signature, result: clone(result) });
+  return result;
 }
 
 export async function mockGraphql(
@@ -420,6 +467,14 @@ export async function mockGraphql(
   db();
   const operation = document.match(/\{\s*([A-Za-z_]\w*)/)?.[1];
   if (!operation) fail('VALIDATION_ERROR', 'Unsupported mock GraphQL document.');
+  // Reuse the existing ownership-aware adapters, including their delay/session/reset guards.
+  // Dispatch before the generic delay so updates run once and scenarios do not run twice.
+  if (operation === 'myMessListings')
+    return clone({ myMessListings: await mockMyMesses(requestEpoch, 'myMessListings') });
+  if (operation === 'updateMessListing') {
+    const { id, ...patch } = variables as Record<string, unknown>;
+    return clone({ updateMessListing: await mockUpdateMessListing(id, patch, requestEpoch) });
+  }
   const empty = await mockDelay(operation, requestEpoch);
   const privateOperation = ![
     'supportedCities',
@@ -695,6 +750,7 @@ export async function mockGraphql(
       break;
     }
     case 'createMessListing': result = createMess(v.input as CreateMessInput); break;
+    case 'enquireMess': result = empty ? null : enquireMess(v as unknown as MessEnquiryVariables); break;
     case 'searchMesses': {
       validate(
         v.dietType == null ||
@@ -729,6 +785,88 @@ export async function mockGraphql(
       );
   }
   return clone({ [operation]: result });
+}
+
+export async function mockMyMesses(
+  requestEpoch = mockTokens.epoch(),
+  operation = 'myMesses'
+): Promise<MyMessListing[]> {
+  requireMockMode();
+  const data = db();
+  const empty = await mockDelay(operation, requestEpoch);
+  if (mockTokens.epoch() !== requestEpoch)
+    fail('INTERNAL_ERROR', 'Mock session changed. Retry the request.');
+  if (!mockTokens.access()) fail('UNAUTHENTICATED', 'Please log in to the mock session.');
+  const user = currentUser();
+  if (empty) return [];
+  return data.messes
+    .filter((mess) => data.messOwners[mess.id] === user.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((mess) => clone({ ...mess, isOwnedByCurrentUser: true }));
+}
+
+export async function mockUpdateMessListing(
+  id: unknown,
+  rawInput: unknown,
+  requestEpoch = mockTokens.epoch()
+): Promise<MyMessListing> {
+  requireMockMode();
+  db();
+  await mockDelay('updateMessListing', requestEpoch);
+  if (mockTokens.epoch() !== requestEpoch)
+    fail('INTERNAL_ERROR', 'Mock session changed. Retry the request.');
+  if (!mockTokens.access()) fail('UNAUTHENTICATED', 'Please log in to the mock session.');
+  const mess = ownedMess(id);
+  validate(
+    Boolean(rawInput) && typeof rawInput === 'object' && !Array.isArray(rawInput),
+    'Enter mess updates.'
+  );
+  const input = rawInput as Record<string, unknown>;
+  const allowed = ['timings', 'dailyRate', 'monthlyTiffinRate', 'menuHighlight'];
+  const keys = Object.keys(input);
+  validate(
+    keys.every((key) => allowed.includes(key)),
+    'Unsupported mess edit field.'
+  );
+  const patch: UpdateMessInput = {};
+  if ('timings' in input && input.timings !== undefined) {
+    validate(typeof input.timings === 'string', 'Meal timings must be text.');
+    const trimmed = String(input.timings).trim();
+    validate(trimmed.length > 0 && trimmed.length <= 140, 'Meal timings must be 1 to 140 characters.');
+    patch.timings = trimmed;
+  }
+  if ('dailyRate' in input && input.dailyRate !== undefined) {
+    validate(
+      typeof input.dailyRate === 'number' &&
+        Number.isInteger(input.dailyRate) &&
+        input.dailyRate > 0 &&
+        input.dailyRate <= GRAPHQL_INT_MAX,
+      'Daily meal rate must be a positive integer.'
+    );
+    patch.dailyRate = input.dailyRate;
+  }
+  if ('monthlyTiffinRate' in input && input.monthlyTiffinRate !== undefined) {
+    validate(
+      typeof input.monthlyTiffinRate === 'number' &&
+        Number.isInteger(input.monthlyTiffinRate) &&
+        input.monthlyTiffinRate > 0 &&
+        input.monthlyTiffinRate <= GRAPHQL_INT_MAX,
+      'Monthly tiffin rate must be a positive integer.'
+    );
+    patch.monthlyTiffinRate = input.monthlyTiffinRate;
+  }
+  if ('menuHighlight' in input && input.menuHighlight !== undefined) {
+    validate(typeof input.menuHighlight === 'string', 'Menu highlights must be text.');
+    const trimmed = String(input.menuHighlight).trim();
+    validate(
+      trimmed.length > 0 && trimmed.length <= 500,
+      'Menu highlights must be 1 to 500 characters.'
+    );
+    patch.menuHighlight = trimmed;
+  }
+  validate(Object.keys(patch).length > 0, 'No mess changes were provided.');
+  Object.assign(mess, patch);
+  return clone({ ...mess, isOwnedByCurrentUser: true });
 }
 
 export async function mockUpload(

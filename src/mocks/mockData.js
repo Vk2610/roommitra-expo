@@ -153,6 +153,7 @@ export const mockData = {
   messes,
   roomOwners,
   messOwners,
+  messStatuses: Object.fromEntries(messes.map(mess => [mess.id, 'AVAILABLE'])),
   cities: cities.map((name) => ({ name, isActive: true, note: 'Mock listings available' })),
   savedRoomIds: rooms.filter((room) => room.isSaved).map((room) => room.id),
   recentSearches: ['Sadar Bazar', 'YCIS College'],
@@ -191,6 +192,7 @@ export const mockData = {
       userId: users[0].id,
       enquiryType: 'TRIAL_MEAL',
       message: null,
+      createdAt,
     },
     {
       id: uuid('f', 6),
@@ -198,6 +200,7 @@ export const mockData = {
       userId: users[0].id,
       enquiryType: 'MONTHLY_TIFFIN',
       message: 'Lunch and dinner, please.',
+      createdAt,
     },
   ],
   roomEnquiries: [

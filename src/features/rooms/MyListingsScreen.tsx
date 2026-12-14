@@ -22,8 +22,11 @@ import { MyListingCard } from './components/MyListingCard';
 import { useMyListingsStore } from './myListingsStore';
 import { type ApiRoom, roomApi, toRoom } from './roomApi';
 import { invalidateRoomResources, useRoomResource } from './useRoomResource';
+import { MyMessTabContent } from '@/src/features/mess/MyMessTabContent';
+import type { MyMessListing } from '@/src/features/mess/types';
 
 type ListingFilterTab = 'ALL' | 'AVAILABLE' | 'BOOKED';
+export type MyPostsTab = 'ROOMS' | 'MESS';
 
 export interface MyListingsApiHandlers {
   onFetchListings?: () => Promise<ApiRoom[]>;
@@ -34,13 +37,17 @@ export interface MyListingsApiHandlers {
   ) => Promise<ApiRoom | void>;
   onMarkBooked?: (listingId: string) => Promise<ApiRoom | void>;
   onEditListing?: (listingId: string) => void;
+  onFetchMesses?: () => Promise<MyMessListing[]>;
+  onEditMess?: (listing: MyMessListing) => void;
+  onViewMessDetails?: (listing: MyMessListing) => void;
 }
 
 interface Props {
   handlers?: MyListingsApiHandlers;
+  initialTab?: MyPostsTab;
 }
 
-export const MyListingsScreen: React.FC<Props> = ({ handlers }) => {
+export const MyListingsScreen: React.FC<Props> = ({ handlers, initialTab = 'ROOMS' }) => {
   const isAuthenticated = useAuthStore(s => s.isAuthenticated);
   const userId = useAuthStore(s => s.user?.id ?? null);
   const sessionKey = isAuthenticated && userId ? userId : null;
@@ -51,6 +58,7 @@ export const MyListingsScreen: React.FC<Props> = ({ handlers }) => {
   const replaceListing = useMyListingsStore(s => s.replaceListing);
   const clearListings = useMyListingsStore(s => s.clearListings);
 
+  const [postTab, setPostTab] = useState<MyPostsTab>(initialTab);
   const [filterTab, setFilterTab] = useState<ListingFilterTab>('ALL');
   const [occupancyTarget, setOccupancyTarget] = useState<ApiRoom | null>(null);
   const [occupancySaving, setOccupancySaving] = useState(false);
@@ -292,18 +300,44 @@ export const MyListingsScreen: React.FC<Props> = ({ handlers }) => {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <Text style={styles.screenTitle}>My Listings</Text>
+        <Text style={styles.screenTitle}>My Posts</Text>
         <Pressable
           style={styles.addBtn}
-          onPress={() => router.push('/list-room')}
+          onPress={() => router.push(postTab === 'MESS' ? ('/post-mess' as Href) : '/list-room')}
           accessibilityRole="button"
-          accessibilityLabel="Add Listing"
+          accessibilityLabel={postTab === 'MESS' ? 'Post Mess' : 'Add Listing'}
         >
           <Plus size={15} color={gray.white} strokeWidth={2.4} />
-          <Text style={styles.addBtnText}>Add Listing</Text>
+          <Text style={styles.addBtnText}>{postTab === 'MESS' ? 'Post Mess' : 'Add Listing'}</Text>
         </Pressable>
       </View>
 
+      <View style={styles.topTabsWrap}>
+        <View style={styles.topTabsTrack} accessibilityRole="tablist">
+          <Pressable
+            style={[styles.topTabBtn, postTab === 'ROOMS' && styles.topTabBtnActive]}
+            onPress={() => setPostTab('ROOMS')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: postTab === 'ROOMS' }}
+          >
+            <Text style={[styles.topTabText, postTab === 'ROOMS' && styles.topTabTextActive]}>
+              Rooms
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.topTabBtn, postTab === 'MESS' && styles.topTabBtnActive]}
+            onPress={() => setPostTab('MESS')}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: postTab === 'MESS' }}
+          >
+            <Text style={[styles.topTabText, postTab === 'MESS' && styles.topTabTextActive]}>
+              Mess
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {postTab === 'ROOMS' ? (
       <ScrollView
         contentContainerStyle={styles.scrollBody}
         showsVerticalScrollIndicator={false}
@@ -425,6 +459,13 @@ export const MyListingsScreen: React.FC<Props> = ({ handlers }) => {
           </View>
         )}
       </ScrollView>
+      ) : (
+        <MyMessTabContent
+          onFetchMesses={handlers?.onFetchMesses}
+          onEditMess={handlers?.onEditMess}
+          onViewMessDetails={handlers?.onViewMessDetails}
+        />
+      )}
 
       <ManageOccupancySheet
         visible={Boolean(occupancyTarget)}
@@ -497,6 +538,39 @@ export const MyListingsScreen: React.FC<Props> = ({ handlers }) => {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: gray[50] },
+  topTabsWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    backgroundColor: gray.white,
+    borderBottomWidth: 1,
+    borderBottomColor: gray[200],
+  },
+  topTabsTrack: {
+    flexDirection: 'row',
+    backgroundColor: gray[100],
+    borderRadius: 12,
+    padding: 3,
+    gap: 4,
+  },
+  topTabBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topTabBtnActive: {
+    backgroundColor: gray[900],
+  },
+  topTabText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: gray[600],
+  },
+  topTabTextActive: {
+    color: gray.white,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
