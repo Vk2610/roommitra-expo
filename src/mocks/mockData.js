@@ -149,6 +149,7 @@ const conversations = [
 ];
 export const mockData = {
   users,
+  visits: [],
   rooms,
   messes,
   roomOwners,

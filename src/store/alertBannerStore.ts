@@ -8,7 +8,7 @@ interface AlertState {
 }
 
 export const useAlertBannerStore = create<AlertState>(set => ({
-  unreadInboxCount: 1,
+  unreadInboxCount: 0,
   unreadNotifCount: 1,
   setUnreadInboxCount: unreadInboxCount => set({ unreadInboxCount }),
   setUnreadNotifCount: unreadNotifCount => set({ unreadNotifCount }),

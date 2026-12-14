@@ -1,3 +1,4 @@
+import { useDirectEnquiry } from '../inbox/useDirectEnquiry';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,6 +23,10 @@ import { MovingInCostCard } from './MovingInCostCard';
 import { type Cost, roomApi, toRoom } from './roomApi';
 import { useRoomResource } from './useRoomResource';
 import { VerificationBadgeNote } from './VerificationBadgeNote';
+import { ScheduleVisitSheet } from './components/ScheduleVisitSheet';
+import { VisitBookingConfirmation } from './components/VisitBookingConfirmation';
+import { useVisitBooking } from './useVisitBooking';
+import { visitDates, visitDateLabel, VISIT_SLOTS } from './visitValidation';
 
 const CATEGORY_LABELS: Record<string, string> = {
   ROOMS: 'Rooms',
@@ -50,8 +55,8 @@ interface Props {
 
 export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const isAuthenticated = useAuthStore(s => s.isAuthenticated);
-  const city = useCityStore(s => s.city);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const city = useCityStore((s) => s.city);
   const { savedIds, toggleSaved, openHoverPeek, openRatingModal } = useFilterStore();
   const [slideIdx, setSlideIdx] = useState(0);
   const [refreshedEstimate, setRefreshedEstimate] = useState<{
@@ -66,7 +71,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   useEffect(() => {
     estimateSeqRef.current += 1;
     setSlideIdx(0);
-    setRefreshedEstimate(prev => (prev?.listingId === (id ?? '') ? prev : null));
+    setRefreshedEstimate((prev) => (prev?.listingId === (id ?? '') ? prev : null));
   }, [id]);
 
   const resource = useRoomResource(id ?? '', () => roomApi.detail(id ?? ''));
@@ -75,15 +80,15 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   useEffect(() => {
     const rows = resource.data ? [resource.data.roomDetail.listing] : [];
     if (!rows.length) return;
-    useFilterStore.setState(state => ({
+    useFilterStore.setState((state) => ({
       savedIds: [
         ...new Set([
-          ...state.savedIds.filter(savedId => !rows.some(r => r.id === savedId)),
-          ...rows.filter(r => r.isSaved).map(r => r.id),
+          ...state.savedIds.filter((savedId) => !rows.some((r) => r.id === savedId)),
+          ...rows.filter((r) => r.isSaved).map((r) => r.id),
         ]),
       ],
       listings: [
-        ...state.listings.filter(x => !rows.some(r => r.id === x.id)),
+        ...state.listings.filter((x) => !rows.some((r) => r.id === x.id)),
         ...rows.map(toRoom),
       ],
     }));
@@ -91,13 +96,16 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
 
   const listing = payload?.listing;
   const item = listing ? toRoom(listing) : undefined;
+  const booking = useVisitBooking(listing, id ?? '');
+  const enquiry = useDirectEnquiry(listing, id ?? '');
+  const currentUser = useAuthStore((s) => s.user);
 
   if (!item || !listing) {
     return (
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <View style={styles.notFound}>
           <Text style={styles.notFoundTitle}>
-            {resource.loading ? 'Loading room…' : resource.error ?? 'Room unavailable'}
+            {resource.loading ? 'Loading room…' : (resource.error ?? 'Room unavailable')}
           </Text>
           <Text style={styles.notFoundMessage}>
             {resource.loading
@@ -119,9 +127,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   const isLiked = savedIds.includes(item.id);
 
   const rawApiPhotos = listing.photos;
-  const activeRawPhoto = hasPhotos
-    ? rawApiPhotos.find(p => p.id === activePhoto?.id)
-    : undefined;
+  const activeRawPhoto = hasPhotos ? rawApiPhotos.find((p) => p.id === activePhoto?.id) : undefined;
   const uploadedByLabel = activeRawPhoto?.uploadedBy
     ? activeRawPhoto.uploadedBy === 'OWNER'
       ? 'Owner'
@@ -204,8 +210,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
           {hasPhotos ? (
             <Pressable
               style={styles.slidePill}
-              onPress={() => setSlideIdx(p => (p + 1) % photos.length)}
-            >
+              onPress={() => setSlideIdx((p) => (p + 1) % photos.length)}>
               <Text style={styles.slidePillText}>
                 {safeSlideIdx + 1}/{photos.length}
                 {activePhoto?.label ? ` · ${activePhoto.label}` : ''}
@@ -220,14 +225,12 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.thumbRow}
-          >
+            contentContainerStyle={styles.thumbRow}>
             {photos.map((ph, i) => (
               <Pressable
                 key={ph.id}
                 style={[styles.thumb, i === safeSlideIdx && styles.thumbActive]}
-                onPress={() => setSlideIdx(i)}
-              >
+                onPress={() => setSlideIdx(i)}>
                 <PublicImage uri={ph.url} width="100%" height="100%" />
               </Pressable>
             ))}
@@ -289,9 +292,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
             <View style={styles.pricingRows}>
               <View style={styles.pricingRow}>
                 <Text style={styles.pricingRowLabel}>Total Property Rent</Text>
-                <Text style={styles.pricingRowVal}>
-                  {formatINR(listing.totalMonthlyRent)}/mo
-                </Text>
+                <Text style={styles.pricingRowVal}>{formatINR(listing.totalMonthlyRent)}/mo</Text>
               </View>
               <View style={styles.pricingRow}>
                 <Text style={styles.pricingRowLabel}>Occupancy</Text>
@@ -351,8 +352,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
                 disabled={isAuthenticated}
                 onPress={() => {
                   if (!isAuthenticated) router.push('/login');
-                }}
-              >
+                }}>
                 <Text style={styles.gatedLinkText}>
                   {isAuthenticated
                     ? 'Exact address not provided.'
@@ -394,8 +394,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
               <View style={styles.specBox}>
                 <Text style={styles.specLabel}>MIN. RENTAL DURATION</Text>
                 <Text style={styles.specVal}>
-                  {listing.minRentalMonths}{' '}
-                  {listing.minRentalMonths === 1 ? 'month' : 'months'}
+                  {listing.minRentalMonths} {listing.minRentalMonths === 1 ? 'month' : 'months'}
                 </Text>
               </View>
             ) : null}
@@ -421,7 +420,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
             <View>
               <Text style={styles.sectionTitle}>Amenities</Text>
               <View style={styles.chipWrap}>
-                {item.amenities.map(am => (
+                {item.amenities.map((am) => (
                   <View key={am} style={styles.amenityChip}>
                     <CheckIcon size={12} color={gray[900]} />
                     <Text style={styles.amenityText}>{am}</Text>
@@ -442,7 +441,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
                     <Text style={styles.collegeText}>Near {listing.nearCollege}</Text>
                   </View>
                 ) : null}
-                {item.landmarks.map(lm => (
+                {item.landmarks.map((lm) => (
                   <View key={lm} style={styles.locRow}>
                     <PinIcon size={13} color={gray[700]} />
                     <Text style={styles.listItemText}>{lm}</Text>
@@ -457,7 +456,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
             <View>
               <Text style={styles.sectionTitle}>House Rules</Text>
               <View style={styles.listGap}>
-                {item.houseRules.map(rule => (
+                {item.houseRules.map((rule) => (
                   <Text key={rule} style={styles.listItemText}>
                     • {rule}
                   </Text>
@@ -490,8 +489,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
                   disabled={isAuthenticated}
                   onPress={() => {
                     if (!isAuthenticated) router.push('/login');
-                  }}
-                >
+                  }}>
                   <Text style={styles.gatedLinkText}>
                     {isAuthenticated
                       ? 'Contact number unavailable.'
@@ -510,8 +508,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
                 'Report Listing',
                 'Thank you. Suspicious or outdated listing reports are logged for manual review.'
               )
-            }
-          >
+            }>
             <Text style={styles.reportText}>Report incorrect or unavailable listing</Text>
           </Pressable>
         </View>
@@ -519,29 +516,60 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
 
       {/* Sticky Bottom Action Bar */}
       <View style={styles.stickyBar}>
-        <Pressable
-          style={styles.primaryCta}
-          onPress={() =>
-            Alert.alert(
-              'Book Visit',
-              'Visit slot picker & live Inbox alerts will be wired in Phase 4.'
-            )
-          }
-        >
-          <Text style={styles.primaryCtaText}>Book Visit</Text>
-        </Pressable>
-        <Pressable
-          style={styles.secondaryCta}
-          onPress={() =>
-            Alert.alert(
-              'Message',
-              `Direct Inbox chat with ${ownerName} will be wired in Phase 4.`
-            )
-          }
-        >
-          <Text style={styles.secondaryCtaText}>Message</Text>
-        </Pressable>
+        {listing.postedByUserId !== currentUser?.id || !currentUser ? (
+          <Pressable style={styles.primaryCta} onPress={booking.open}>
+            <Text style={styles.primaryCtaText}>Book Visit</Text>
+          </Pressable>
+        ) : null}
+        {listing.postedByUserId !== currentUser?.id || !currentUser ? (
+        <Pressable style={styles.secondaryCta} disabled={enquiry.loading} onPress={()=>void enquiry.start()} accessibilityState={{busy:enquiry.loading}}>
+          <Text style={styles.secondaryCtaText}>{enquiry.loading?'Opening enquiry…':'Message'}</Text>
+        </Pressable>) : null}
+        {enquiry.error ? <Text accessibilityRole="alert">{enquiry.error}</Text> : null}
       </View>
+      <ScheduleVisitSheet
+        visible={booking.visible}
+        property={{
+          id: listing.id,
+          title: listing.title,
+          locality: listing.locality,
+          city: listing.city,
+          imageUrl: listing.photos[0]?.imageUrl,
+          roomType: item.roomType,
+          monthlyRent: listing.monthlyRent,
+          availableOccupancy: listing.availableOccupancy,
+          verified: listing.verified,
+        }}
+        availableDates={visitDates().map((date) => ({ date, label: visitDateLabel(date) }))}
+        selectedDate={booking.date}
+        onSelectDate={booking.selectDate}
+        availableTimeSlots={VISIT_SLOTS.map((value) => ({ value, label: value }))}
+        selectedTimeSlot={booking.slot}
+        onSelectTimeSlot={booking.selectSlot}
+        onConfirmVisit={() => void booking.submit()}
+        onClose={booking.close}
+        submitting={booking.submitting}
+        confirmDisabled={!booking.date || !booking.slot}
+        validationError={null}
+        submissionError={booking.error}
+        bookingWindowNote="Choose today through 30 days ahead (IST). Slots are preferences, not confirmed availability."
+      />
+      {booking.confirmation ? (
+        <VisitBookingConfirmation
+          useModal
+          visible
+          propertyTitle={booking.confirmation.visit.propertyTitle}
+          locality={booking.confirmation.visit.locality}
+          visitDateLabel={visitDateLabel(booking.confirmation.visit.visitDate)}
+          visitTimeSlotLabel={booking.confirmation.visit.visitTimeSlot}
+          visitStatus={booking.confirmation.visit.status}
+          nextStepsMessage={booking.confirmation.nextStepsMessage}
+          openChatDisabled
+          onOpenChat={() => {}}
+          onMyVisits={() => { booking.closeConfirmation(); router.push('/my-visits'); }}
+          onClose={booking.closeConfirmation}
+        />
+      ) : null}
     </SafeAreaView>
   );
 };
@@ -793,7 +821,12 @@ const styles = StyleSheet.create({
   ownerSub: { fontSize: 11.5, color: gray[500] },
   ownerPhone: { fontSize: 12.5, fontWeight: '700', color: gray[900], marginTop: 2 },
   reportBtn: { alignSelf: 'center', paddingVertical: 6 },
-  reportText: { fontSize: 12, fontWeight: '600', color: gray[600], textDecorationLine: 'underline' },
+  reportText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: gray[600],
+    textDecorationLine: 'underline',
+  },
   stickyBar: {
     flexDirection: 'row',
     gap: 10,

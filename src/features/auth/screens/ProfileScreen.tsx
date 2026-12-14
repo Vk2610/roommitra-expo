@@ -208,6 +208,9 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
 
+        <Pressable style={styles.card} onPress={() => router.push('/my-visits')} accessibilityRole="button">
+          <Text style={styles.sectionTitle}>Scheduled Visits</Text>
+        </Pressable>
         <View style={styles.card}>
           <View style={styles.profileTop}>
             <PublicImage

@@ -39,3 +39,8 @@ export async function simulateMockMessage(
   messages.push(message);
   return { ...message };
 }
+
+// Booking adapter mirrors the backend-created SYSTEM card; no socket or manual send.
+export function recordMockSystemMessage(message: MockMessage): void {
+ requireMockMode(); messages.push({...message});
+}

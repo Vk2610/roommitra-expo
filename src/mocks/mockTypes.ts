@@ -1,3 +1,4 @@
+import type { VisitRequest } from '../features/rooms/visitTypes';
 import type { UserProfile, CityInfoItem } from '../features/auth/types';
 import type { ApiRoom } from '../features/rooms/roomApi';
 import type { MessDetailListing } from '../features/mess/types';
@@ -7,6 +8,9 @@ export interface MockConversation {
   id: string;
   participantIds: string[];
   listingId: string;
+  createdAt?: string;
+  hasVisitRequest?: boolean;
+  visitStatus?: VisitRequest['status'];
 }
 export interface MockMessage {
   id: string;
@@ -15,8 +19,11 @@ export interface MockMessage {
   text: string;
   read: boolean;
   createdAt: string;
+  senderType?: 'USER' | 'SYSTEM';
+  visitCard?: VisitRequest;
 }
 export interface MockSeed {
+  visits: VisitRequest[];
   users: UserProfile[];
   cities: CityInfoItem[];
   rooms: ApiRoom[];

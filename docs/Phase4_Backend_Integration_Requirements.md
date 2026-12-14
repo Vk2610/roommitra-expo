@@ -343,3 +343,89 @@ revision; a newly mounted My Posts tab also fetches current listings.
 - No backend, Android, network or automated test execution was performed for this task. Tests,
   TypeScript checks and git diff checks were explicitly prohibited and were not run. Newly authored
   or adjusted tests require a separate authorized execution step; their passing status is unknown.
+
+## Phase 5 Task 5.2B — Book Visit handover
+
+Source: supplied RoomMitra_Phase5_Frontend_API_Contract.docx, complete API 4 (Book Property Visit). Documented does not mean deployed or live-verified.
+
+```graphql
+mutation BookVisit($listingId: ID!, $visitDate: String!, $visitTimeSlot: String!, $idempotencyKey: String!) {
+  bookVisit(listingId: $listingId, visitDate: $visitDate, visitTimeSlot: $visitTimeSlot, idempotencyKey: $idempotencyKey) {
+    conversationId nextStepsMessage
+    visit { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+  }
+}
+```
+
+- POST /graphql with existing bearer JWT infrastructure; authenticated non-creators only. JWT principal supplies visitor identity.
+- Room Detail now requests `listing.postedByUserId` for the required self-booking guard. This field was absent from the previous frontend selection. Backend must confirm it exists on the room listing schema; there is no fallback inference from names or posting roles.
+- Dates use IST today through today +30 calendar days, inclusive, with strict YYYY-MM-DD values. Positive room availability/occupancy and creator permissions must be checked server-side at mutation time.
+- Slots are frontend preferences: 10:00 AM - 11:00 AM and 5:00 PM - 6:00 PM, following the supplied integration guide examples. No authoritative availability/slot endpoint exists in the supplied contract. Slot strings are nonblank and at most 30 characters.
+- UUID keys are at most 80 characters. Same session, listing, date and slot retain the same payload/key after uncertain failures, closing/reopening and remounting. Distinct selections have separate keys. Confirmed receipts remain cached during that session to prevent replay. Cache is memory-only, not durable across restart or session replacement.
+- Backend must atomically return the original payload for identical retries, reject conflicting key reuse and reject duplicate active slots across PENDING, CONFIRMED, ACCEPTED and RESCHEDULE_REQUESTED. Cancellation frees the active slot; cancellation itself is outside this task.
+- Server creates/reuses the listing-and-tenant conversation, promotes it to Visits, stores/broadcasts the SYSTEM visit card, and generates its lister notification. Frontend sends no extra chat message or notification.
+- Confirmation uses returned visit/status, conversation UUID and nextStepsMessage. PENDING is displayed as pending, not accepted.
+- VALIDATION_ERROR, FORBIDDEN, NOT_FOUND, DUPLICATE_REQUEST and network/server failures remain inline with selections retained. The task explicitly requires keeping failed booking sheets open; this differs from the API 4 table suggesting close/refresh on NOT_FOUND. Session expiry uses existing clear/login handling.
+- Duplicate errors contain no authoritative conversation ID in the documented envelope. No existing-thread navigation is fabricated.
+- Chat Thread and My Visits routes are absent: their confirmation buttons are disabled. Navigation is deferred to subsequent Phase 5 tasks.
+- myScheduledVisits and inboxConversations functions/resources are absent. Their required post-booking refresh is deferred to Tasks 5.3/5.4. Do not resubmit successful bookings to retry a future refresh failure.
+- Mock Mode reuses its dispatcher, database, creator map, scenarios, session/reset guards and messaging simulator. It stores PENDING visits, conversations, SYSTEM cards and a local lister notification, without sockets or network. Full event/read-receipt support remains Task 5.8.
+- Contract examples contain non-UUID prefixes in listing/user/visit IDs and booking keys despite requiring UUIDs. Frontend uses valid bare UUIDs; backend examples need correction/confirmation.
+- Tests, TypeScript checks, builds, lint, app startup and live/runtime verification were prohibited and not performed. Implementation is statically reviewed only; no passing validation or deployed backend readiness is claimed.
+
+## Phase 5 Task 5.3B — My Visits and lifecycle handover
+
+Authoritative source: supplied Phase5 Frontend API Contract, complete APIs 1, 5 and 6. These signatures are documented, not backend-deployment confirmations.
+
+```graphql
+query MyScheduledVisits {
+  myScheduledVisits { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+}
+mutation RespondToVisit($visitId: ID!, $action: VisitAction!) {
+  respondToVisit(visitId: $visitId, action: $action) { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+}
+mutation CancelVisit($visitId: ID!) {
+  cancelVisit(visitId: $visitId) { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+}
+```
+
+- Schema signatures: `myScheduledVisits: [VisitRequest!]!`, `respondToVisit(visitId: ID!, action: VisitAction!): VisitRequest!`, `cancelVisit(visitId: ID!): VisitRequest!`. No scalar/enum invention or lifecycle idempotency arguments are needed. VisitAction is ACCEPT or RESCHEDULE.
+- Every request requires bearer JWT. Retrieval filters by visitorUserId OR listerUserId. Only the lister can respond; either participant can cancel. Frontend validates response fields, participation, IDs and returned mutation target. Backend independently enforces permissions.
+- Upcoming: PENDING, CONFIRMED, ACCEPTED, RESCHEDULE_REQUESTED. Closed: CANCELLED, COMPLETED. No date-driven automatic state transitions. Sort by visitDate DESC, createdAt DESC, stable ID tie-breaker.
+- The contract explicitly permits responses to any non-terminal visit, including repeated active responses; each successful call may append another SYSTEM message. UI blocks concurrent sibling actions. ACCEPT normally yields ACCEPTED and RESCHEDULE normally yields RESCHEDULE_REQUESTED; UI uses the actual valid response. CONFIRMED remains distinct and its originating transition is still unspecified.
+- Reschedule is a request only. There is no replacement-slot/date API or visitor acceptance workflow in this task. Cancel returns a retained CANCELLED record and frees its slot server-side.
+- List request sequence numbers invalidate pending reads before/after mutations so old results cannot overwrite newer mutation results. Mutation success updates the local record and dismisses confirmation before an independent list refresh. Refresh failure is not mutation failure.
+- Ambiguous mutation failures mark that visit for mandatory retrieval before another mutation. If status or updatedAt changed, retry is stopped and the retrieved state is used. If reconciliation fails, mutation remains blocked until retrieval succeeds. There is no automatic lifecycle mutation retry.
+- Backend creates SYSTEM cards and notifications. Frontend sends none. Minimum mock transitions reuse the shared visit database/conversations and append one local SYSTEM card per successful call; terminal/permission failures append none. The conversation visitStatus follows the latest created visit for that listing/visitor, not merely the last older visit acted on.
+- The existing MyVisitsScreen, ScheduledVisitCard and VisitActionConfirmation remain presentation-only and were not redesigned. A functional account route `/my-visits` and container provide data, counts, permissions, actions, refresh and back navigation.
+- Profile source had no Scheduled Visits entry, so a minimal entry using existing styling was added. Booking confirmation now enables My Visits and closes before navigating. Chat stays disabled; no Chat Thread route exists.
+- VisitRequest has no conversationId. No visit/listing ID is substituted and startConversation is not called for resolution. Later Inbox/Chat work must establish authoritative mapping. Property-title navigation uses the existing `/room/[id]` route.
+- Booking success invalidates a small visit revision resource; mounted My Visits refetches, and new mounts always retrieve current data. No private visit collection is stored globally. Session changes clear local state and invalidate pending responses. Inbox refresh remains deferred to Task 5.4B.
+- No backend, schema, database, migration, dependency, Inbox, Chat or STOMP implementation was added. Tests, TypeScript, lint, builds, app startup and live/runtime verification were not run. All behavior remains unverified by execution.
+
+## Phase 5 Task 5.4B — Inbox and direct enquiry handover
+
+Source: complete APIs 2 and 7 of the supplied Phase5 Frontend API Contract; API 3 was reviewed for context only. Documented does not mean deployed or live-verified.
+
+```graphql
+query InboxConversations($tab: InboxTab) {
+  inboxConversations(tab: $tab) { id listingId propertyTitle locality counterpartName hasVisitRequest visitStatus unreadCount lastMessagePreview lastMessageAt }
+}
+mutation StartConversation($listingId: ID!) {
+  startConversation(listingId: $listingId) { id listingId propertyTitle locality counterpartName hasVisitRequest visitStatus unreadCount lastMessagePreview lastMessageAt }
+}
+```
+
+- Exact schema signatures: `inboxConversations(tab: InboxTab): [Conversation!]!` and `startConversation(listingId: ID!): Conversation!`. JWT authentication is required; principal identity must filter conversations to tenant/lister participants. The response contains no participant IDs, so frontend cannot independently verify membership from this selection; backend filtering is mandatory.
+- Container requests ALL once per focus/refresh/invalidation, preserving the collection during refresh failures, then filters locally. UI ALL maps to all rows; VISIT_REQUESTS maps to hasVisitRequest=true (contract VISITS); CHATS maps to false. Counts come from the complete collection. Switching tabs needs no redundant query. Selected tab remains stable during refresh.
+- Rows are sorted by lastMessageAt descending, then ID for deterministic ties. counterpartName maps to participantName; id to conversationId; nullable preview to empty display text; timestamp to IST display text; visitStatus to its actual status label. No visit date, avatar or participant identity is invented. City is deliberately omitted from the presentation subtitle because the query has no city filter or city field and returns conversations across cities.
+- lastMessagePreview is nullable and backend-truncated to at most 100 characters. lastMessageAt is nonnull ISO text, including an authoritative activity timestamp for newly empty threads. visitStatus is nullable and represents the most recent visit for this listing/tenant pair.
+- unreadCount is authoritative incoming unread USER/SYSTEM count; own USER messages do not count. Bottom navigation uses the sum across ALL rows, never the selected subset. Inbox does not mark anything read. No separate authoritative alert count is supplied; unreadAlertsCount and alert navigation are not connected to fabricated values.
+- startConversation must reject self-messaging and missing/SUSPENDED listings, derive counterpart data, and atomically reuse UNIQUE(listing_id, tenant_user_id). Retries return the same conversation ID. Booking promotes the same conversation to Visits without losing history.
+- Room Detail Message now authenticates, prevents concurrent requests, hides for known creators, shows pending/error state and validates the returned listing/conversation IDs. The server creates/reuses conversations; the frontend never creates a local production thread.
+- Chat Thread route is absent. Inbox selection and successful direct enquiry store `{owner, conversation}` in `useInboxResource.pending` as the explicit Task 5.5B handoff. Consumers must verify owner identity, then navigate using conversation.id when a real route is implemented. Until then selection shows an unavailable notice; direct enquiry may open the existing Inbox route. No messaging functionality is claimed.
+- Inbox focus, foreground and explicit refresh refetch the collection. Existing visit booking revision invalidates mounted Inbox; successful respond/cancel additionally invalidate the Inbox revision. No polling, conversationMessages, STOMP, sends or read receipts are implemented.
+- Session identity guards and request generations discard late responses. Sensitive session cleanup clears pending handoff and unread badge. No global conversation collection cache persists across accounts. Existing authentication architecture is reused.
+- Minimum mock handlers use the existing database, participant relationships, room creator map and messages. Message records from database and simulator are deduplicated by canonical ID. Summaries derive actual counterpart names, previews, counts and latest visit state; startConversation reuses participants/listing or creates a thread once. Existing generic scenario/session/reset guards apply before mutation; no real network or socket fallback exists.
+- Backend must confirm deployed schema, authorization, nullable preview/status and nonnull timestamps. Avatars, visit schedule details, separate alert totals and a direct Chat destination remain absent/deferred requirements, not invented additions.
+- No tests, TypeScript, lint, builds, app startup, runtime verification or live API calls were performed. Frontend behavior is implemented but unverified by execution. No backend/database/schema/dependency changes or commits/pushes.

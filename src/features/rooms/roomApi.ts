@@ -77,7 +77,7 @@ export interface MapRoomPin {
  distanceKm:number; approxLat:number; approxLng:number; coverPhotoUrl:string;
 }
 export interface ApiRoom {
- id:string; title:string; category:'ROOMS'|'FLAT'|'PG'|'HOSTEL'; roomType:string; postedByRole?:'OWNER'|'TENANT'|null; city:string; locality:string; nearCollege:string|null;
+ postedByUserId?:string|null; id:string; title:string; category:'ROOMS'|'FLAT'|'PG'|'HOSTEL'; roomType:string; postedByRole?:'OWNER'|'TENANT'|null; city:string; locality:string; nearCollege:string|null;
  pricingMode:'PER_HEAD'|'TOTAL_UNIT'; totalMonthlyRent:number; perHeadRent:number; monthlyRent:number; securityDeposit:number; brokerageCharge:number; maintenanceCharge:number; otherCharges:number;
  maxOccupancy:number; availableOccupancy:number; preferredFor:string; furnishing:string; amenities:string[]; landmarks:string[]; houseRules:string[]; availableFrom:string; minRentalMonths:number|null; approxLat?:number|null; approxLng?:number|null; exactAddress:string|null; distanceKm:number|null; verified:boolean; verificationNote:string; avgRating:number; reviewCount:number; status:string; isSaved:boolean; createdAt:string; updatedAt?:string|null;
  owner:{name:string;responseTimeLabel:string|null;phoneVerified:boolean;contactPhone:string|null};
@@ -202,7 +202,7 @@ export function searchInput(
 export const roomApi = {
  home:(city:string,cat:CategoryFilter)=>graphqlRequest<{homeFeed:{within3KmCount:number;totalActiveCount:number;exploreNearYou:ApiRoom[];popularListings:ApiRoom[];recentlyAdded:ApiRoom[]}}>(`query($city:String!,$category:PropertyCategory){homeFeed(city:$city,category:$category){within3KmCount totalActiveCount exploreNearYou{${fields}} popularListings{${fields}} recentlyAdded{${fields}}}}`,{city,category:category(cat)},hybrid()),
  search:(input:ReturnType<typeof searchInput>)=>graphqlRequest<{searchRooms:{items:ApiRoom[];totalCount:number;hasMore:boolean}}>(`query($input:RoomSearchInput!){searchRooms(input:$input){items{${fields}} totalCount hasMore}}`,{input},hybrid()),
- detail:(id:string)=>graphqlRequest<{roomDetail:{listing:ApiRoom;movingInCost:Cost}}>(`query($id:ID!){roomDetail(id:$id){listing{${fields}} movingInCost{${costFields}}}}`,{id},hybrid()),
+ detail:(id:string)=>graphqlRequest<{roomDetail:{listing:ApiRoom;movingInCost:Cost}}>(`query($id:ID!){roomDetail(id:$id){listing{${fields} postedByUserId} movingInCost{${costFields}}}}`,{id},hybrid()),
  movingInCostEstimate:(listingId:string)=>graphqlRequest<{movingInCostEstimate:Cost},{listingId:string}>(`query MovingInCostEstimate($listingId:ID!){movingInCostEstimate(listingId:$listingId){${costFields}}}`,{listingId},hybrid()),
  areas:(city:string)=>graphqlRequest<{popularAreas:{name:string;subtitle:string;activeListingCount:number}[]}>('query($city:String!){popularAreas(city:$city){name subtitle activeListingCount}}',{city}),
  mapRooms:(city:string,radiusKm=3.0,filters?:ReturnType<typeof searchInput>)=>graphqlRequest<{mapRooms:MapRoomPin[]},{city:string;radiusKm:number;filters?:ReturnType<typeof searchInput>}>('query MapRooms($city:String!,$radiusKm:Float,$filters:RoomSearchInput){mapRooms(city:$city,radiusKm:$radiusKm,filters:$filters){id title roomType locality pricingMode totalMonthlyRent perHeadRent monthlyRent maxOccupancy availableOccupancy distanceKm approxLat approxLng coverPhotoUrl}}',{city,radiusKm,...(filters?{filters}:{})},{requiresAuth:false}),

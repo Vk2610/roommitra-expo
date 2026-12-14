@@ -1,3 +1,5 @@
+import { validateBooking } from '../features/rooms/visitValidation';
+import type { BookVisitVariables, VisitBookingPayload } from '../features/rooms/visitTypes';
 import type { ApiRoom, CreateRoomInput, UpdateRoomInput, Cost } from '../features/rooms/roomApi';
 import type { UserProfile } from '../features/auth/types';
 import type { UploadFile } from '../lib/uploadClient';
@@ -5,7 +7,7 @@ import type { MockSeed } from './mockTypes';
 import { mockData } from './mockData';
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockTokens } from './mockAuth';
-import { resetMockMessages } from './mockMessaging';
+import { mockMessages, recordMockSystemMessage, resetMockMessages } from './mockMessaging';
 import type {
   CreateMessInput,
   CreatedMessListing,
@@ -36,6 +38,7 @@ let generation = 0;
 const idempotency = new Map<string, { signature: string; result: ApiRoom }>();
 const messIdempotency = new Map<string, { ownerId: string; signature: string; result: CreatedMessListing }>();
 const enquiryIdempotency = new Map<string, { ownerId: string; signature: string; result: MessEnquiry }>();
+const bookingKeys = new Map<string, { owner: string; signature: string; result: VisitBookingPayload }>();
 const selectedImages = new Map<string, string>();
 const billTokens = new Map<string, number>();
 const passwords = new Map<string, string>();
@@ -117,6 +120,7 @@ export function resetMockDatabase(): void {
   database = undefined;
   nextId = 1000;
   idempotency.clear();
+  bookingKeys.clear();
   messIdempotency.clear();
   enquiryIdempotency.clear();
   selectedImages.clear();
@@ -457,6 +461,63 @@ function enquireMess(raw: MessEnquiryVariables): MessEnquiry {
   return result;
 }
 
+function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
+ try { validateBooking(input); } catch(error) { fail('VALIDATION_ERROR', error instanceof Error ? error.message : 'Invalid booking.'); }
+ const data=db(), user=currentUser(), signature=JSON.stringify(input), previous=bookingKeys.get(input.idempotencyKey);
+ if(previous){if(previous.owner!==user.id||previous.signature!==signature)fail('DUPLICATE_REQUEST','Booking key is already in use.');return clone(previous.result);}
+ const room=data.rooms.find(item=>item.id===input.listingId);if(!room)fail('NOT_FOUND','Room listing unavailable.');
+ const owner=data.roomOwners[room.id];
+ validate(owner!==user.id,'You cannot book your own listing.');
+ validate(room.status==='AVAILABLE'&&room.availableOccupancy>0,'Room is unavailable for visits.');
+ if(data.visits.some(visit=>visit.visitorUserId===user.id&&visit.listingId===room.id&&visit.visitDate===input.visitDate&&visit.visitTimeSlot===input.visitTimeSlot&&['PENDING','CONFIRMED','ACCEPTED','RESCHEDULE_REQUESTED'].includes(visit.status)))fail('DUPLICATE_REQUEST','An active booking already exists for this slot.');
+ let conversation=data.conversations.find(item=>item.listingId===room.id&&item.participantIds.includes(user.id)&&item.participantIds.includes(owner));
+ if(!conversation){conversation={id:uuid(),listingId:room.id,participantIds:[user.id,owner]};data.conversations.push(conversation);}
+ conversation.hasVisitRequest=true;conversation.visitStatus='PENDING';
+ const now=new Date().toISOString();
+ const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,createdAt:now,updatedAt:now};
+ const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
+ const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:visit,read:false,createdAt:now};
+ data.visits.push(visit);data.messages.push(message);recordMockSystemMessage(message);
+ data.notifications.push({id:uuid(),userId:owner,title:'Visit request received',read:false,createdAt:now});
+ bookingKeys.set(input.idempotencyKey,{owner:user.id,signature,result:clone(result)});return result;
+}
+
+function updateMockVisit(visitId: unknown, action: unknown, cancel = false) {
+ validate(isUuid(visitId),'A valid visit UUID is required.');
+ const data=db(),user=currentUser(),visit=data.visits.find(v=>v.id===visitId);
+ if(!visit)fail('NOT_FOUND','Visit not found.');
+ if(cancel ? ![visit.visitorUserId,visit.listerUserId].includes(user.id) : visit.listerUserId!==user.id)fail('FORBIDDEN','You cannot perform this visit action.');
+ validate(!['CANCELLED','COMPLETED'].includes(visit.status),'This visit is closed.');
+ validate(cancel||action==='ACCEPT'||action==='RESCHEDULE','Unsupported visit action.');
+ const conversation=data.conversations.find(c=>c.listingId===visit.listingId&&c.participantIds.includes(visit.visitorUserId)&&c.participantIds.includes(visit.listerUserId));
+ if(!conversation)fail('INTERNAL_ERROR','Visit conversation unavailable.');
+ visit.status=cancel?'CANCELLED':action==='ACCEPT'?'ACCEPTED':'RESCHEDULE_REQUESTED';visit.updatedAt=new Date().toISOString();
+ const latest=data.visits.filter(v=>v.listingId===visit.listingId&&v.visitorUserId===visit.visitorUserId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id))[0];
+ conversation.hasVisitRequest=true;conversation.visitStatus=latest.status;
+ const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:`Visit status: ${visit.status}`,visitCard:clone(visit),read:false,createdAt:visit.updatedAt};
+ data.messages.push(message);recordMockSystemMessage(message);
+ return clone(visit);
+}
+
+function inboxMockRows() {
+ const data=db(), user=currentUser();
+ const messages=[...new Map([...data.messages,...mockMessages()].map(m=>[m.id,m])).values()];
+ return data.conversations.filter(c=>c.participantIds.includes(user.id)).map(c=>{
+ const room=data.rooms.find(r=>r.id===c.listingId);if(!room)fail('INTERNAL_ERROR','Conversation listing unavailable.');
+ const counterpart=data.users.find(u=>u.id===c.participantIds.find(id=>id!==user.id));if(!counterpart)fail('INTERNAL_ERROR','Conversation participant unavailable.');
+ const history=messages.filter(m=>m.conversationId===c.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
+ const visits=data.visits.filter(v=>v.listingId===c.listingId&&c.participantIds.includes(v.visitorUserId)&&c.participantIds.includes(v.listerUserId)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
+ const latest=history[0];return {id:c.id,listingId:c.listingId,propertyTitle:room.title,locality:room.locality,counterpartName:counterpart.name,hasVisitRequest:visits.length>0||c.hasVisitRequest===true,visitStatus:visits[0]?.status??c.visitStatus??null,unreadCount:history.filter(m=>!m.read&&(m.senderType==='SYSTEM'||!m.senderId||m.senderId!==user.id)).length,lastMessagePreview:latest?latest.text.length>100?latest.text.slice(0,97)+'...':latest.text:null,lastMessageAt:latest?.createdAt??c.createdAt??room.createdAt};
+ }).sort((a,b)=>b.lastMessageAt.localeCompare(a.lastMessageAt)||a.id.localeCompare(b.id));
+}
+function startMockConversation(listingId:unknown){
+ validate(isUuid(listingId),'Valid listing UUID required.');const data=db(),user=currentUser(),room=data.rooms.find(r=>r.id===listingId);
+ if(!room||room.status==='SUSPENDED')fail('NOT_FOUND','Listing unavailable.');const owner=data.roomOwners[room.id];validate(owner!==user.id,'You cannot message your own listing.');
+ let conversation=data.conversations.find(c=>c.listingId===listingId&&c.participantIds.includes(user.id)&&c.participantIds.includes(owner));
+ if(!conversation){conversation={id:uuid(),listingId:room.id,participantIds:[user.id,owner],createdAt:new Date().toISOString(),hasVisitRequest:false};data.conversations.push(conversation);}
+ return inboxMockRows().find(c=>c.id===conversation!.id)!;
+}
+
 export async function mockGraphql(
   document: string,
   variables: object = {},
@@ -749,6 +810,15 @@ export async function mockGraphql(
       result = savedRoom(room);
       break;
     }
+    case 'inboxConversations': {
+      validate(v.tab==null||['ALL','VISITS','CHATS'].includes(String(v.tab)),'Invalid Inbox tab.');
+      result=empty?[]:inboxMockRows().filter(c=>v.tab==='VISITS'?c.hasVisitRequest:v.tab==='CHATS'?!c.hasVisitRequest:true);break;
+    }
+    case 'startConversation': result=empty?null:startMockConversation(v.listingId);break;
+    case 'myScheduledVisits': result = empty ? [] : data.visits.filter(v=>[v.visitorUserId,v.listerUserId].includes(currentUser().id)).sort((a,b)=>b.visitDate.localeCompare(a.visitDate)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)); break;
+    case 'respondToVisit': result = empty ? null : updateMockVisit(v.visitId,v.action); break;
+    case 'cancelVisit': result = empty ? null : updateMockVisit(v.visitId,undefined,true); break;
+    case 'bookVisit': result = empty ? null : bookMockVisit(v as unknown as BookVisitVariables); break;
     case 'createMessListing': result = createMess(v.input as CreateMessInput); break;
     case 'enquireMess': result = empty ? null : enquireMess(v as unknown as MessEnquiryVariables); break;
     case 'searchMesses': {
@@ -783,6 +853,10 @@ export async function mockGraphql(
         'NOT_FOUND',
         `No mock adapter for ${operation}. The production feature may not exist yet.`
       );
+  }
+  if (operation === 'roomDetail' && result && typeof result === 'object') {
+    const detail = result as { listing: ApiRoom };
+    detail.listing = { ...detail.listing, postedByUserId: db().roomOwners[detail.listing.id] };
   }
   return clone({ [operation]: result });
 }
