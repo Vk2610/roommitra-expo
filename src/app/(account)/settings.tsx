@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Bell, HelpCircle, MapPin, Shield } from 'lucide-react-native';
+import { ArrowLeft, Bell, MapPin, Shield } from 'lucide-react-native';
 import { ProfileMenuSection } from '@/src/features/auth/components/profile/ProfileMenuSection';
 import { useCityStore } from '@/src/store/cityStore';
 import { gray } from '@/src/theme/colors';
@@ -19,7 +19,7 @@ export default function SettingsScreen() {
             <ArrowLeft size={18} color={gray[900]} />
           </View>
         </Pressable>
-        <Text style={styles.title}>Preferences & Settings</Text>
+        <Text style={styles.title}>Settings</Text>
         <View style={styles.spacer} />
       </View>
 
@@ -53,12 +53,6 @@ export default function SettingsScreen() {
               subtitle: 'Password reset, phone verification, account deletion',
               icon: <Shield size={17} color={gray[800]} />,
               onPress: () => router.push('/privacy-security'),
-            },
-            {
-              key: 'help',
-              label: 'Help & Support',
-              icon: <HelpCircle size={17} color={gray[800]} />,
-              onPress: () => router.push('/help-support'),
             },
           ]}
         />

@@ -24,9 +24,7 @@ import {
   Phone,
   Settings,
   Share2,
-  Shield,
   ShieldAlert,
-  SlidersHorizontal,
 } from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
@@ -193,19 +191,7 @@ export const ProfileScreen: React.FC = () => {
         {/* A. Header */}
         <View style={styles.headerRow}>
           <Text style={styles.screenTitle}>My Profile</Text>
-          <View style={styles.headerRight}>
-            {refreshing ? <ActivityIndicator size="small" color={gray[700]} /> : null}
-            <Pressable
-              style={[styles.settingsBtn]}
-              onPress={() => router.push('/settings')}
-              accessibilityRole="button"
-              accessibilityLabel="Settings"
-            >
-              <View>
-                <Settings size={18} color={gray[900]} />
-              </View>
-            </Pressable>
-          </View>
+          {refreshing ? <ActivityIndicator size="small" color={gray[700]} /> : null}
         </View>
 
         {/* B. User Identity Card */}
@@ -360,21 +346,15 @@ export const ProfileScreen: React.FC = () => {
           ]}
         />
 
-        {/* F. Preferences & Support */}
+        {/* F. Settings & Support */}
         <ProfileMenuSection
-          title="PREFERENCES & SUPPORT"
+          title="SETTINGS & SUPPORT"
           items={[
             {
-              key: 'preferences',
-              label: 'Preferences',
-              icon: <SlidersHorizontal size={17} color={gray[800]} />,
+              key: 'settings',
+              label: 'Settings',
+              icon: <Settings size={17} color={gray[800]} />,
               onPress: () => router.push('/settings'),
-            },
-            {
-              key: 'privacy',
-              label: 'Privacy & Security',
-              icon: <Shield size={17} color={gray[800]} />,
-              onPress: () => router.push('/privacy-security'),
             },
             {
               key: 'help',
@@ -428,18 +408,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: gray[50] },
   scrollContent: { padding: 18, paddingBottom: 120, gap: 14 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   screenTitle: { fontSize: 25, fontWeight: '800', color: gray[900], letterSpacing: -0.5 },
-  settingsBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: gray[200],
-    backgroundColor: gray.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   card: {
     backgroundColor: gray.white,
     borderRadius: 18,
