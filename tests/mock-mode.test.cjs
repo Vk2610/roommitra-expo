@@ -487,7 +487,6 @@ test('unsupported production features fail explicitly instead of inventing opera
   await h.boot();
   const client = h.load('src/lib/graphqlClient.ts');
   for (const operation of [
-    'createMessListing',
     'enquireMess',
     'updateMessListing',
     'deleteRoomListing',
@@ -702,5 +701,196 @@ test('LoginScreen manually accepts 12345678 before and after reset and rejects i
   }
   assert.equal(h.requests.length, 0);
   assert.deepEqual(h.storageCalls, []);
+  runner.unmount();
+});
+
+async function mockMessInput(h) {
+  const files = [
+    { uri: 'file:///trial-thali.jpg', name: 'thali.jpg', mimeType: 'image/jpeg', size: 1200 },
+    { uri: 'file:///monthly-tiffin.jpg', name: 'tiffin.jpg', mimeType: 'image/jpeg', size: 1400 },
+  ];
+  const uploaded = await h.upload.uploadMessPhotos(files);
+  return {
+    postedByRole: 'CUSTOMER',
+    name: ' Published mock mess ',
+    city: ' Satara ',
+    locality: ' Sadar Bazar ',
+    dietType: 'VEG',
+    timings: ' 12–3 PM ',
+    dailyRate: 90,
+    monthlyTiffinRate: 2700,
+    menuHighlight: ' Thali and dal ',
+    mealPlans: ' Lunch and dinner ',
+    subscriptionDetails: ' ',
+    contactPhone: '9876543210',
+    photos: uploaded.photos.map((photo, i) => ({
+      imageUrl: photo.imageUrl,
+      label: i ? 'Tiffin' : 'Thali',
+      isCover: i === 1,
+    })),
+    idempotencyKey: '70000000-0000-4000-8000-000000000099',
+  };
+}
+
+test('mock mess publication is discoverable, detail-readable, cover-first, owned and locally renderable; reset removes it', async () => {
+  const h = harness();
+  await h.boot();
+  const value = await mockMessInput(h);
+  const created = await h.mess.create(value);
+  assert.match(created.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(created.name, 'Published mock mess');
+  assert.equal(created.contactPhone, '+919876543210');
+  assert.equal(created.avgRating, 0);
+  assert.equal(created.reviewCount, 0);
+  assert.equal(created.subscriptionDetails, null);
+  assert.equal(created.photos[0].imageUrl, value.photos[1].imageUrl);
+  assert.equal(created.photos[0].uploadedBy, 'CUSTOMER');
+  assert.deepEqual(plain(created.photos.map((photo) => photo.displayOrder)), [0, 1]);
+  assert.equal(h.api.mockSnapshot().messOwners[created.id], h.auth.getState().user.id);
+  assert.equal(h.api.mockImageUri(created.photos[0].imageUrl), 'file:///monthly-tiffin.jpg');
+  assert.ok(
+    (await h.mess.search({ city: 'Satara', query: 'Published mock', dietType: 'VEG' })).some(
+      (mess) => mess.id === created.id
+    )
+  );
+  assert.ok(
+    !(await h.mess.search({ city: 'Pune', dietType: 'VEG' })).some((mess) => mess.id === created.id)
+  );
+  assert.ok(
+    !(await h.mess.search({ city: 'Satara', dietType: 'NON_VEG' })).some(
+      (mess) => mess.id === created.id
+    )
+  );
+  assert.equal((await h.mess.detail(created.id)).photos[0].label, 'Tiffin');
+  h.api.resetMockDatabase();
+  assert.equal(h.api.mockSnapshot().messes.length, 12);
+  await assert.rejects(h.mess.detail(created.id), (error) => error.errorCode === 'NOT_FOUND');
+  assert.equal(h.api.mockImageUri(created.photos[0].imageUrl), undefined);
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+});
+
+test('mock mess idempotency returns the same listing and rejects different payloads or users for the same key', async () => {
+  const h = harness();
+  await h.boot();
+  const value = await mockMessInput(h);
+  const first = await h.mess.create(value),
+    retry = await h.mess.create(value);
+  assert.equal(retry.id, first.id);
+  assert.equal(h.api.mockSnapshot().messes.length, 13);
+  await assert.rejects(
+    h.mess.create({ ...value, dailyRate: 100 }),
+    (error) => error.errorCode === 'DUPLICATE_REQUEST'
+  );
+  const api = h.load('src/features/auth/api/authApi.ts').authApi;
+  const user = await api.register({
+    name: 'Another Poster',
+    email: 'poster@roommitra.example',
+    phone: '9000000005',
+    password: 'MockPassword123',
+    role: 'TENANT',
+  });
+  await h.auth.getState().applyAuthPayload(user);
+  await assert.rejects(h.mess.create(value), (error) => error.errorCode === 'DUPLICATE_REQUEST');
+  assert.equal(h.api.mockSnapshot().messes.length, 13);
+  assert.equal(h.requests.length, 0);
+});
+
+test('mock creation validates raw GraphQL input and honors configured failures without inserting listings', async () => {
+  const h = harness();
+  await h.boot();
+  const value = await mockMessInput(h);
+  const client = h.load('src/lib/graphqlClient.ts');
+  const query = h.load('src/features/mess/messApi.ts').CREATE_MESS_LISTING_MUTATION;
+  for (const bad of [
+    { dietType: 'ALL' },
+    { postedByRole: 'OWNER' },
+    { dailyRate: 2147483648 },
+    { photos: [] },
+    {
+      photos: [
+        {
+          ...value.photos[0],
+          isCover: true,
+          imageUrl: 'https://roommitra.mock.invalid/uploads/not-uploaded.png',
+        },
+      ],
+    },
+  ]) {
+    await assert.rejects(
+      client.graphqlRequest(query, { input: { ...value, ...bad } }, { requiresAuth: true }),
+      (error) => error.errorCode === 'VALIDATION_ERROR'
+    );
+  }
+  h.config.mockConfig.operations = ['createMessListing'];
+  for (const [scenario, code] of [
+    ['validation', 'VALIDATION_ERROR'],
+    ['forbidden', 'FORBIDDEN'],
+    ['network', 'NETWORK_ERROR'],
+  ]) {
+    h.config.mockConfig.scenario = scenario;
+    await assert.rejects(h.mess.create(value), (error) =>
+      scenario === 'network' ? error.isNetworkError : error.errorCode === code
+    );
+    assert.equal(h.api.mockSnapshot().messes.length, 12);
+  }
+  h.config.mockConfig.scenario = 'success';
+  await h.auth.getState().logout();
+  await assert.rejects(h.mess.create(value), (error) => error.errorCode === 'UNAUTHENTICATED');
+  assert.equal(h.api.mockSnapshot().messes.length, 12);
+  assert.equal(h.requests.length, 0);
+});
+
+test('lost mock publication response retries through the submission hook without creating a second mess', async () => {
+  const h = harness();
+  await h.boot();
+  const runner = hookRunner();
+  h.overrides.react = runner.react;
+  const value = await mockMessInput(h);
+  const photos = value.photos.map((photo, i) => ({
+    ...photo,
+    localId: `local-${i}`,
+    mediaId: new URL(photo.imageUrl).pathname.split('/').pop().replace('.png', ''),
+  }));
+  const v = h.load('src/features/mess/postMessValidation.ts');
+  const form = {
+    ...v.createInitialPostMessForm('Satara'),
+    ...value,
+    dailyRate: String(value.dailyRate),
+    monthlyTiffinRate: String(value.monthlyTiffinRate),
+  };
+  const payload = { form, photos, input: v.validatePostMessForm({ form, photos }).input };
+  const filter = h.load('src/store/filterStore.ts').useFilterStore;
+  filter.setState({ messDietFilter: 'Veg', messSearchQuery: 'Published mock' });
+  const before = filter.getState().messDiscoveryRevision;
+  const original = h.mess.create;
+  const submitted = [];
+  let loseResponse = true;
+  const client = h.load('src/lib/graphqlClient.ts');
+  h.mess.create = async (input) => {
+    submitted.push(input);
+    const created = await original(input);
+    if (loseResponse) {
+      loseResponse = false;
+      throw new client.GraphQLApiError('Response lost after insertion', { isNetworkError: true });
+    }
+    return created;
+  };
+  const { usePostMessSubmission } = h.load('src/features/mess/usePostMessSubmission.ts');
+  const submit = runner.run(() => usePostMessSubmission());
+  await assert.rejects(submit(payload), /could not be confirmed/);
+  assert.equal(h.api.mockSnapshot().messes.length, 13);
+  assert.equal(filter.getState().messDiscoveryRevision, before);
+  const summary = await submit(payload);
+  assert.equal(h.api.mockSnapshot().messes.length, 13);
+  assert.equal(submitted[0].idempotencyKey, submitted[1].idempotencyKey);
+  assert.equal(filter.getState().messDiscoveryRevision, before + 1);
+  assert.equal(filter.getState().messDietFilter, 'Veg');
+  assert.equal(filter.getState().messSearchQuery, 'Published mock');
+  assert.equal(
+    summary.id,
+    (await h.mess.search({ city: 'Satara', query: 'Published mock', dietType: 'VEG' }))[0].id
+  );
+  assert.equal(h.requests.length, 0);
   runner.unmount();
 });

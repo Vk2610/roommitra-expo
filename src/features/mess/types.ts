@@ -59,6 +59,32 @@ export interface MessDetailListing extends MessSearchListing {
   contactPhone: string | null;
 }
 
+export type PostingDietType = Exclude<DietType, 'ALL'>;
+export interface CreateMessPhotoInput {
+  imageUrl: string;
+  label: string;
+  isCover: boolean;
+}
+export interface CreateMessInput {
+  postedByRole: MessPosterRole;
+  name: string;
+  city: string;
+  locality: string;
+  dietType: PostingDietType;
+  timings: string;
+  dailyRate: number;
+  monthlyTiffinRate: number;
+  menuHighlight: string;
+  mealPlans?: string;
+  subscriptionDetails?: string;
+  contactPhone?: string;
+  photos: CreateMessPhotoInput[];
+  idempotencyKey: string;
+}
+export type CreatedMessListing = Omit<MessDetailListing, 'dietType'> & {
+  dietType: PostingDietType;
+};
+
 export function isMessListingId(id: string | null | undefined): id is string {
   return (
     typeof id === 'string' &&

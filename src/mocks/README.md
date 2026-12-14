@@ -42,7 +42,9 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
 - 18 rooms and 12 messes across Satara, Pune and Kolhapur; use the existing city picker.
 - Room feeds/search/filter/sort/map pins/details/cost estimates, saved rooms, search history,
   My Listings, create/edit rooms, occupancy/booked state, profile edits and account actions.
-- Mess discovery and full details, ordered photos, optional plans/terms/contact fields.
+- Mess discovery, full details and direct publication, ordered photos, optional plans/terms/contact fields.
+  Publication uses uploaded mock images, records the active user's ownership internally, and reuses
+  the UUID for identical retries. A conflicting key or another user's key is rejected.
 - Existing profile, room, mess-photo and electricity-bill upload controls keep selection/preview;
   uploads simulate a pending interval and return local image references. Bill verification is
   explicitly fictional and expires after 24 hours.
@@ -66,7 +68,7 @@ operations: ['messDetail'],
 
 Values: `success` (default, 180ms), `slow` (2500ms), `empty` (collection results), `network`,
 `validation`, `not-found`, `unauthorized`, `forbidden`. `operations: []` applies to all API calls;
-target operation root fields such as `searchRooms`, `createRoomListing`, `searchMesses`,
+target operation root fields such as `searchRooms`, `createRoomListing`, `createMessListing`, `searchMesses`,
 `messDetail`, or upload keys `upload:room-photos`, `upload:mess-photos`,
 `upload:profile-photo`, `upload:electricity-bill`. Session bootstrap is intentionally independent
 of scenarios so you can reach the UI. Unauthorized scenarios exercise the existing logout/login
@@ -84,8 +86,8 @@ change the configured scenario or real persisted tokens.
 Inbox/conversations/messages, notifications, room visit/enquiry records and Trial Meal/Monthly
 Tiffin enquiry records exist in `mockData.js`. `mockMessaging.ts` simulates local incoming/outgoing
 messages for adapter tests without sockets. The app has no implemented Inbox/notification service
-or STOMP connection, so those screens remain placeholders. Mess posting is a media preview;
-mess create/edit/enquiry mutations and listing deletion have no production integrations yet.
+or STOMP connection, so those screens remain placeholders. Mess edit/enquiry mutations and
+listing deletion have no production integrations yet.
 No mock-only GraphQL operations or unfinished production features were added for these.
 
 Unknown operations fail explicitly instead of returning success or falling through to a network.
@@ -95,7 +97,7 @@ backend contract compliance. Use live-backend and Android tests separately when 
 ## Verification commands
 
 ```powershell
-node --test tests/mock-mode.test.cjs tests/mess-discovery.test.cjs tests/mess-detail.test.cjs
+node --test tests/mock-mode.test.cjs tests/mess-discovery.test.cjs tests/mess-detail.test.cjs tests/post-mess-api.test.cjs tests/post-mess-ui.test.cjs
 .\node_modules\.bin\tsc.cmd --noEmit --incremental false
 ```
 

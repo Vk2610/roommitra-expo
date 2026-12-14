@@ -6,7 +6,11 @@ import {
   type MessDetailListing,
   type MessSearchListing,
   type SearchMessesVariables,
+  type CreateMessInput,
+  type CreatedMessListing,
 } from './types';
+import { isMockMode } from '@/src/mocks/mockConfig';
+import { normalizeCreateMessInput, MessPublicationValidationError } from './messPublication';
 
 export const SEARCH_MESSES_QUERY = `
   query SearchMesses($city: String, $query: String, $dietType: DietType) {
@@ -22,6 +26,17 @@ export const SEARCH_MESSES_QUERY = `
 export const MESS_DETAIL_QUERY = `
   query MessDetail($id: ID!) {
     messDetail(id: $id) {
+      id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
+      mealPlans menuHighlight subscriptionDetails contactPhone avgRating reviewCount
+      photos { id imageUrl label uploadedBy displayOrder }
+      createdAt
+    }
+  }
+`;
+
+export const CREATE_MESS_LISTING_MUTATION = `
+  mutation CreateMessListing($input: CreateMessInput!) {
+    createMessListing(input: $input) {
       id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
       mealPlans menuHighlight subscriptionDetails contactPhone avgRating reviewCount
       photos { id imageUrl label uploadedBy displayOrder }
@@ -59,6 +74,27 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
 }
 
 export const messApi = {
+  async create(input: CreateMessInput): Promise<CreatedMessListing> {
+    let normalized: CreateMessInput;
+    try {
+      normalized = normalizeCreateMessInput(input, isMockMode());
+    } catch (error) {
+      if (error instanceof MessPublicationValidationError)
+        throw new GraphQLApiError(error.message, { errorCode: 'VALIDATION_ERROR' });
+      throw error;
+    }
+    const data = await authenticatedMessRequest<
+      { createMessListing: CreatedMessListing },
+      { input: CreateMessInput }
+    >(CREATE_MESS_LISTING_MUTATION, { input: normalized });
+    if (!data.createMessListing || !isMessListingId(data.createMessListing.id)) {
+      throw new GraphQLApiError(
+        'Invalid publication response. Retry using the same submission key.',
+        { errorCode: 'INTERNAL_ERROR' }
+      );
+    }
+    return data.createMessListing;
+  },
   async search(variables: SearchMessesVariables): Promise<MessSearchListing[]> {
     const data = await authenticatedMessRequest<
       { searchMesses: MessSearchListing[] },

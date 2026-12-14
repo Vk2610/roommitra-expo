@@ -6,6 +6,8 @@ import { mockData } from './mockData';
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockTokens } from './mockAuth';
 import { resetMockMessages } from './mockMessaging';
+import type { CreateMessInput, CreatedMessListing } from '../features/mess/types';
+import { normalizeCreateMessInput } from '../features/mess/messPublication';
 
 export class MockApiError extends Error {
   constructor(
@@ -23,6 +25,7 @@ let activeUserId: string | undefined;
 let nextId = 1000;
 let generation = 0;
 const idempotency = new Map<string, { signature: string; result: ApiRoom }>();
+const messIdempotency = new Map<string, { ownerId: string; signature: string; result: CreatedMessListing }>();
 const selectedImages = new Map<string, string>();
 const billTokens = new Map<string, number>();
 const passwords = new Map<string, string>();
@@ -104,6 +107,7 @@ export function resetMockDatabase(): void {
   database = undefined;
   nextId = 1000;
   idempotency.clear();
+  messIdempotency.clear();
   selectedImages.clear();
   billTokens.clear();
   passwords.clear();
@@ -376,6 +380,34 @@ function createRoom(input: CreateRoomInput): ApiRoom {
   db().roomOwners[room.id] = user.id;
   idempotency.set(key, { signature, result: clone(room) });
   return room;
+}
+
+function createMess(rawInput: CreateMessInput): CreatedMessListing {
+  let input: CreateMessInput;
+  try { input = normalizeCreateMessInput(rawInput, true); }
+  catch (error) { fail('VALIDATION_ERROR', error instanceof Error ? error.message : 'Invalid mess listing.'); }
+  const user = currentUser();
+  const signature = JSON.stringify(input);
+  const previous = messIdempotency.get(input.idempotencyKey);
+  if (previous) {
+    if (previous.ownerId !== user.id || previous.signature !== signature) fail('DUPLICATE_REQUEST', 'Submission key already belongs to another publication.');
+    return previous.result;
+  }
+  validate(input.photos.every(photo => selectedImages.has(photo.imageUrl)), 'Use successfully uploaded mock meal photos.');
+  const ordered = [...input.photos.filter(photo => photo.isCover), ...input.photos.filter(photo => !photo.isCover)];
+  const listing: CreatedMessListing = {
+    id: uuid(), name: input.name, city: input.city, locality: input.locality,
+    postedByRole: input.postedByRole, dietType: input.dietType, timings: input.timings,
+    dailyRate: input.dailyRate, monthlyTiffinRate: input.monthlyTiffinRate, menuHighlight: input.menuHighlight,
+    mealPlans: input.mealPlans ?? null, subscriptionDetails: input.subscriptionDetails ?? null,
+    contactPhone: input.contactPhone ?? null, avgRating: 0, reviewCount: 0,
+    photos: ordered.map((photo, displayOrder) => ({ id: uuid(), imageUrl: photo.imageUrl, label: photo.label, uploadedBy: input.postedByRole, displayOrder })),
+    createdAt: new Date().toISOString(),
+  };
+  db().messes.unshift(listing);
+  db().messOwners[listing.id] = user.id;
+  messIdempotency.set(input.idempotencyKey, { ownerId: user.id, signature, result: clone(listing) });
+  return listing;
 }
 
 export async function mockGraphql(
@@ -662,6 +694,7 @@ export async function mockGraphql(
       result = savedRoom(room);
       break;
     }
+    case 'createMessListing': result = createMess(v.input as CreateMessInput); break;
     case 'searchMesses': {
       validate(
         v.dietType == null ||

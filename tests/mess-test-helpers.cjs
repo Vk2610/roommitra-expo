@@ -22,8 +22,12 @@ function load(file, dependencies, globals = {}) {
       console,
       setTimeout,
       clearTimeout,
+      URL,
       require(name) {
-        if (name.endsWith('/mocks/mockConfig') && !(name in dependencies)) return { isMockMode: () => false, assertRealSessionSafe() {} };
+        if (name.endsWith('/mocks/mockConfig') && !(name in dependencies))
+          return { isMockMode: () => false, assertRealSessionSafe() {} };
+        if (name === './messPublication' && !(name in dependencies))
+          return load('src/features/mess/messPublication.ts', { './types': types });
         if (!(name in dependencies)) throw new Error(`Unmocked import: ${name}`);
         return dependencies[name];
       },
@@ -113,6 +117,10 @@ function hookRunner() {
     value,
     mounted = true;
   const react = {
+    useRef(initial) {
+      const i = cursor++;
+      return (slots[i] ??= { current: initial });
+    },
     useState(initial) {
       const i = cursor++;
       if (!slots[i]) slots[i] = { value: typeof initial === 'function' ? initial() : initial };
