@@ -96,20 +96,6 @@ export const MessScreen: React.FC = () => {
         refreshControl={
           <RefreshControl refreshing={discovery.loading} onRefresh={discovery.refresh} />
         }>
-        {/* Direct Post a Mess CTA */}
-        <View style={styles.postBanner}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.postTitle}>Own a Mess or eat at a great one?</Text>
-            <Text style={styles.postSub}>
-              Owners & customers can post timings, rates & meal photos directly.
-            </Text>
-          </View>
-          <Pressable style={styles.postBtn} onPress={() => router.push('/post-mess')}>
-            <PlusIcon size={13} color={brand.onPrimary} />
-            <Text style={styles.postBtnText}>Post Mess</Text>
-          </Pressable>
-        </View>
-
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>
             Mess & Tiffin in {city}{discovery.loading ? '' : ` (${discovery.items.length})`}
@@ -150,12 +136,6 @@ export const MessScreen: React.FC = () => {
               }}
             >
               <Text style={styles.resetBtnText}>Show All Mess</Text>
-            </Pressable>
-            <Pressable
-              style={styles.resetBtn}
-              onPress={() => router.push('/post-mess')}
-              accessibilityRole="button">
-              <Text style={styles.resetBtnText}>+ Post Mess</Text>
             </Pressable>
           </View>
         )}

@@ -78,10 +78,8 @@ export const MessPublishedConfirmation: React.FC<MessPublishedConfirmationProps>
         bounces={false}
       >
         <View style={styles.heroSection}>
-          <View style={styles.iconOuterRing}>
-            <View style={styles.iconCircle}>
-              <Check size={30} color={gray.white} strokeWidth={2.8} />
-            </View>
+          <View style={styles.iconCircle}>
+            <Check size={34} color={gray.white} strokeWidth={2.6} />
           </View>
 
           <Text style={styles.heading}>{heading}</Text>
@@ -168,40 +166,30 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingTop: 12,
   },
-  iconOuterRing: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
-    backgroundColor: gray[100],
-    borderWidth: 1,
-    borderColor: gray[200],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   iconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    width: 80,
+    height: 80,
+    borderRadius: 40,
     backgroundColor: gray[900],
     alignItems: 'center',
     justifyContent: 'center',
   },
   heading: {
-    fontSize: 24,
-    fontWeight: '800',
+    fontSize: 22,
+    fontWeight: '700',
     color: gray[900],
     textAlign: 'center',
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
   },
   supporting: {
-    fontSize: 14,
+    fontSize: 13.5,
     lineHeight: 20,
     color: gray[600],
     textAlign: 'center',
     maxWidth: 320,
   },
   summaryCard: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: gray[200],
     backgroundColor: gray[50],

@@ -281,8 +281,8 @@ export function MyMessTabContent({
             </View>
             <Text style={styles.stateTitle}>No mess posts yet</Text>
             <Text style={styles.stateBody}>
-              Share a mess you manage or recommend so students nearby can view timings, prices and
-              menus.
+              Share a mess you manage as a Mess Owner so students nearby can view timings, prices
+              and menus.
             </Text>
             <View style={styles.emptyActionWrap}>
               <AuthButton label="Post Mess" onPress={handlePostMess} />

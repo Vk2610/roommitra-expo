@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { Tabs, router } from 'expo-router';
 import { SplitConcaveTabBar } from '@/src/components/common/SplitConcaveTabBar';
+import { PostingTypeSheet } from '@/src/components/modals/PostingTypeSheet';
 
 const navigateToTab = (routeName: string) => {
   switch (routeName) {
@@ -19,22 +21,38 @@ const navigateToTab = (routeName: string) => {
 };
 
 export default function TabsLayout() {
+  const [postingSheetVisible, setPostingSheetVisible] = useState(false);
+
   return (
-    <Tabs
-      screenOptions={{ headerShown: false }}
-      tabBar={props => (
-        <SplitConcaveTabBar
-          {...props}
-          navigateToTab={navigateToTab}
-          onPressList={() => router.push('/list-room')}
-        />
-      )}>
-      <Tabs.Screen name="index" />
-      <Tabs.Screen name="search" />
-      <Tabs.Screen name="list" />
-      <Tabs.Screen name="inbox" />
-      <Tabs.Screen name="profile" />
-    </Tabs>
+    <>
+      <Tabs
+        screenOptions={{ headerShown: false }}
+        tabBar={props => (
+          <SplitConcaveTabBar
+            {...props}
+            navigateToTab={navigateToTab}
+            onPressList={() => setPostingSheetVisible(true)}
+          />
+        )}>
+        <Tabs.Screen name="index" />
+        <Tabs.Screen name="search" />
+        <Tabs.Screen name="list" />
+        <Tabs.Screen name="inbox" />
+        <Tabs.Screen name="profile" />
+      </Tabs>
+
+      <PostingTypeSheet
+        visible={postingSheetVisible}
+        onClose={() => setPostingSheetVisible(false)}
+        onSelectRoom={() => {
+          setPostingSheetVisible(false);
+          router.push('/list-room');
+        }}
+        onSelectMess={() => {
+          setPostingSheetVisible(false);
+          router.push('/post-mess');
+        }}
+      />
+    </>
   );
 }
-

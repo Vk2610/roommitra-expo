@@ -334,24 +334,8 @@ export const PostRoomScreen: React.FC = () => {
             </View>
           ) : null}
 
-          {/* STEP 1 — OWNER CHECK + LIST A ROOM / POST A MESS SWITCHER */}
+          {/* STEP 1 — OWNER CHECK */}
           <View style={[styles.stepWrap, step !== 1 && styles.hiddenStep]}>
-            <View style={styles.modeSwitchTrack}>
-              <View style={[styles.modeSwitchBtn, styles.modeSwitchBtnActive]}>
-                <Text style={styles.modeSwitchTextActive}>List a Room</Text>
-              </View>
-              <Pressable
-                style={[styles.modeSwitchBtn]}
-                onPress={() => router.push('/post-mess' as Href)}
-                accessibilityRole="button"
-                accessibilityLabel="Post a Mess"
-              >
-                <View>
-                  <Text style={styles.modeSwitchText}>Post a Mess</Text>
-                </View>
-              </Pressable>
-            </View>
-
             <OwnershipVerificationSection
               onOwnershipStateChange={nextOwnership => {
                 setOwnership(nextOwnership);
