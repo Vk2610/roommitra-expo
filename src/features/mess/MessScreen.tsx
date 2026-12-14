@@ -52,7 +52,7 @@ export const MessScreen: React.FC = () => {
         />
         <RoomsMessSwitcher
           activeMode="mess"
-          onSelectRooms={() => router.replace('/')}
+          onSelectRooms={() => router.navigate('/')}
           onSelectMess={() => {}}
         />
 
@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
   dietChipActive: { backgroundColor: brand.primary, borderColor: brand.primary },
   dietText: { fontSize: 12, fontWeight: '600', color: gray[700] },
   dietTextActive: { color: brand.onPrimary },
-  body: { backgroundColor: gray[50], padding: 16, gap: 14, paddingBottom: 40, flexGrow: 1 },
+  body: { backgroundColor: gray[50], padding: 16, gap: 14, paddingBottom: 116, flexGrow: 1 },
   postBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20, backgroundColor: gray.white, borderWidth: 1, borderColor: gray[300] },
   postTitle: { fontSize: 13.5, fontWeight: '700', color: gray[900] },
   postSub: { fontSize: 11.5, color: gray[500], marginTop: 2 },

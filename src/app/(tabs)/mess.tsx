@@ -1,5 +1,5 @@
 import { MessScreen } from '@/src/features/mess/MessScreen';
 
-export default function MessRoute() {
+export default function MessTabRoute() {
   return <MessScreen />;
 }

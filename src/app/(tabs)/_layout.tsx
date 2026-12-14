@@ -35,6 +35,7 @@ export default function TabsLayout() {
           />
         )}>
         <Tabs.Screen name="index" />
+        <Tabs.Screen name="mess" />
         <Tabs.Screen name="search" />
         <Tabs.Screen name="list" />
         <Tabs.Screen name="inbox" />

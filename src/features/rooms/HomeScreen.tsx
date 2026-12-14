@@ -44,7 +44,7 @@ export const HomeScreen: React.FC = () => {
         <RoomsMessSwitcher
           activeMode="rooms"
           onSelectRooms={() => {}}
-          onSelectMess={() => router.push('/mess')}
+          onSelectMess={() => router.navigate('/mess')}
         />
         <SearchPillBar
           filterCount={activeFilterCount()}

@@ -59,7 +59,7 @@ export const SplitConcaveTabBar: React.FC<Props> = ({ state, navigateToTab, onPr
     icon: React.ReactNode,
     badge = 0
   ) => {
-    const active = current === routeName;
+    const active = routeName === 'index' ? current === 'index' || current === 'mess' : current === routeName;
     const handlePress = () => {
       const target = state.routes.find(r => r.name === routeName);
       if (target) navigateToTab(target.name);
@@ -121,7 +121,7 @@ export const SplitConcaveTabBar: React.FC<Props> = ({ state, navigateToTab, onPr
         {renderTab(
           'index',
           'Home',
-          <HomeIcon size={22} color={current === 'index' ? gray[900] : gray[500]} />
+          <HomeIcon size={22} color={current === 'index' || current === 'mess' ? gray[900] : gray[500]} />
         )}
         {renderTab(
           'search',
