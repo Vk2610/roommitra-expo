@@ -1,5 +1,5 @@
-import { StubScreen } from '@/src/components/common/StubScreen';
+import { NotificationsContainer } from '@/src/features/notifications/NotificationsContainer';
 
 export default function NotificationsRoute() {
-  return <StubScreen title="Notifications Center (Phase 4)" />;
+  return <NotificationsContainer />;
 }

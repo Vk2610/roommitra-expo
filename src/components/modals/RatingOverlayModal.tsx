@@ -1,17 +1,73 @@
-import React, { useState, useEffect } from 'react';
-import { Modal, View, Text, Pressable, TextInput, ScrollView, StyleSheet } from 'react-native';
-import { gray } from '../../theme/colors';
-import { brand } from '../../theme/brandVariables';
-import { RATING_LABELS, RATING_TAGS } from '../../data/sataraData';
+import React, { useEffect, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ReviewComposer } from '@/src/features/reviews/ReviewComposer';
+import { ReviewSummaryCard } from '@/src/features/reviews/ReviewSummaryCard';
+import { ReviewsSection } from '@/src/features/reviews/ReviewsSection';
+import { useReviews } from '@/src/features/reviews/reviewResource';
+import type {
+  RatingDistributionItem,
+  ReviewListItem,
+  ReviewTargetType,
+} from '@/src/features/reviews/types';
+import { RATING_TAGS } from '../../data/sataraData';
+import { useAuthStore } from '../../store/authStore';
 import { useCityStore } from '../../store/cityStore';
 import { useFilterStore } from '../../store/filterStore';
+import { gray } from '../../theme/colors';
 import { CloseIcon } from '../common/Icons';
 
-const BARS: Array<[number, number]> = [[5, 72], [4, 18], [3, 6], [2, 3], [1, 1]];
+export interface RatingOverlayModalProps {
+  targetType?: ReviewTargetType;
+  targetTitle?: string;
+  targetSubtitle?: string;
+  averageRating?: number | null;
+  reviewCount?: number;
+  distribution?: RatingDistributionItem[] | null;
+  reviews?: ReviewListItem[];
+  reviewsLoading?: boolean;
+  reviewsError?: string | null;
+  onRetryReviews?: () => void;
+  onReportReview?: (review: ReviewListItem) => void;
+  availableTags?: string[];
+  eligible?: boolean;
+  ineligibleReason?: string | null;
+  isOwner?: boolean;
+  hasExistingReview?: boolean;
+  submitting?: boolean;
+  validationError?: string | null;
+  submissionError?: string | null;
+  onSubmitReview?: (payload: { stars: number; tags: string[]; note: string }) => void;
+  onClose?: () => void;
+  visible?: boolean;
+}
 
-export const RatingOverlayModal: React.FC = () => {
-  const city = useCityStore(s => s.city);
-  const { listings, ratingListingId, openRatingModal, submitRoomRating } = useFilterStore();
+export const RatingOverlayModal: React.FC<RatingOverlayModalProps> = ({
+  targetType = 'ROOM',
+  targetTitle,
+  targetSubtitle,
+  averageRating,
+  reviewCount,
+  distribution = null,
+  reviews,
+  reviewsLoading = false,
+  reviewsError = null,
+  onRetryReviews,
+  onReportReview,
+  availableTags = RATING_TAGS,
+  eligible = true,
+  ineligibleReason,
+  isOwner = false,
+  hasExistingReview = false,
+  submitting = false,
+  validationError = null,
+  submissionError = null,
+  onSubmitReview,
+  onClose,
+  visible: controlledVisible,
+}) => {
+  const city = useCityStore((s) => s.city);
+  const canFetchReviews = useAuthStore((s) => s.isAuthenticated && !s.isGuest);
+  const { listings, ratingListingId, openRatingModal } = useFilterStore();
   const [stars, setStars] = useState(0);
   const [tags, setTags] = useState<string[]>([]);
   const [note, setNote] = useState('');
@@ -20,106 +76,118 @@ export const RatingOverlayModal: React.FC = () => {
     setStars(0);
     setTags([]);
     setNote('');
-  }, [ratingListingId]);
+  }, [ratingListingId, controlledVisible]);
 
-  const item = listings.find(x => x.id === ratingListingId);
-  if (!item) return null;
+  const item = listings.find((x) => x.id === ratingListingId);
+  const isVisible =
+    typeof controlledVisible === 'boolean' ? controlledVisible : Boolean(item);
+  const queriedReviews = useReviews(
+    targetType,
+    ratingListingId,
+    Boolean(isVisible && targetType === 'ROOM' && ratingListingId && canFetchReviews && reviews === undefined)
+  );
+  if (!isVisible) return null;
+
+  const resolvedTitle = targetTitle ?? item?.title ?? '';
+  const resolvedSubtitle =
+    targetSubtitle ?? (item ? `${item.locality}, ${city} · ${item.roomType}` : city);
+  const resolvedAverage =
+    averageRating !== undefined
+      ? averageRating
+      : (queriedReviews.data ? queriedReviews.data.avgRating : (item?.rating ?? null));
+  const resolvedCount =
+    typeof reviewCount === 'number'
+      ? reviewCount
+      : (queriedReviews.data ? queriedReviews.data.totalCount : (item?.reviews ?? 0));
+  const resolvedDistribution =
+    distribution ?? queriedReviews.data?.distribution ?? null;
+  const resolvedReviews = reviews ?? queriedReviews.reviews;
+  const resolvedLoading = reviewsLoading || (reviews === undefined && queriedReviews.loading);
+  const resolvedError = reviewsError ?? (reviews === undefined ? queriedReviews.error : null);
+  const resolvedRetry = onRetryReviews ?? queriedReviews.retry;
+  const composerEligible = onSubmitReview ? eligible : false;
+  const composerIneligibleReason = onSubmitReview
+    ? ineligibleReason
+    : 'Review submission will be enabled in Task 6.09.';
+
+  const handleClose = () => {
+    if (submitting) return;
+    if (onClose) onClose();
+    else openRatingModal(null);
+  };
 
   const toggleTag = (t: string) =>
-    setTags(prev => (prev.includes(t) ? prev.filter(x => x !== t) : [...prev, t]));
+    setTags((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+
+  const handleSubmit = () => {
+    if (onSubmitReview) {
+      onSubmitReview({ stars, tags, note });
+    }
+  };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => openRatingModal(null)}>
-      <Pressable style={styles.backdrop} onPress={() => openRatingModal(null)}>
+    <Modal visible transparent animationType="fade" onRequestClose={handleClose}>
+      <Pressable style={styles.backdrop} onPress={handleClose}>
         <Pressable style={styles.card} onPress={() => {}}>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
             <View style={styles.header}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.kicker}>RATE THIS ROOM</Text>
-                <Text style={styles.title} numberOfLines={1}>{item.title}</Text>
-                <Text style={styles.sub}>{item.locality}, {city} · {item.roomType}</Text>
+              <View style={styles.headerTextCol}>
+                <Text style={styles.kicker}>
+                  {targetType === 'MESS' ? 'RATE THIS MESS' : 'RATE THIS ROOM'}
+                </Text>
+                <Text style={styles.title} numberOfLines={1}>
+                  {resolvedTitle}
+                </Text>
+                <Text style={styles.sub}>{resolvedSubtitle}</Text>
               </View>
-              <Pressable style={styles.closeBtn} onPress={() => openRatingModal(null)}>
+              <Pressable
+                disabled={submitting}
+                style={[styles.closeBtn, submitting && styles.closeBtnDisabled]}
+                onPress={handleClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close rating modal"
+              >
                 <CloseIcon size={14} color={gray[900]} />
               </Pressable>
             </View>
 
-            {/* Score Breakdown */}
-            <View style={styles.scoreBox}>
-              <View style={styles.scoreLeft}>
-                <Text style={styles.scoreNum}>{item.rating}</Text>
-                <Text style={styles.scoreStars}>★★★★★</Text>
-                <Text style={styles.scoreCnt}>{item.reviews} ratings</Text>
-              </View>
-              <View style={styles.barsCol}>
-                {BARS.map(([s, pct]) => (
-                  <View key={s} style={styles.barRow}>
-                    <Text style={styles.barLabel}>{s}★</Text>
-                    <View style={styles.barTrack}>
-                      <View style={[styles.barFill, { width: `${pct}%` }]} />
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {/* Interactive 5 Stars */}
-            <View style={styles.starSection}>
-              <Text style={styles.prompt}>How was your experience?</Text>
-              <View style={styles.starRow}>
-                {[1, 2, 3, 4, 5].map(s => {
-                  const filled = s <= stars;
-                  return (
-                    <Pressable
-                      key={s}
-                      style={[styles.starBtn, filled && styles.starBtnActive]}
-                      onPress={() => setStars(s)}
-                    >
-                      <Text style={[styles.starChar, filled && styles.starCharActive]}>
-                        {filled ? '★' : '☆'}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.starLabel}>
-                {stars > 0 ? RATING_LABELS[stars] : 'Tap a star to rate'}
-              </Text>
-            </View>
-
-            {/* Quick Feedback Chips */}
-            <View style={styles.tagsWrap}>
-              {RATING_TAGS.map(t => {
-                const active = tags.includes(t);
-                return (
-                  <Pressable
-                    key={t}
-                    style={[styles.tagChip, active && styles.tagChipActive]}
-                    onPress={() => toggleTag(t)}
-                  >
-                    <Text style={[styles.tagText, active && styles.tagTextActive]}>{t}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <TextInput
-              value={note}
-              onChangeText={setNote}
-              placeholder="Add a quick review note (optional)…"
-              placeholderTextColor={gray[400]}
-              style={styles.input}
+            <ReviewSummaryCard
+              averageRating={resolvedAverage}
+              reviewCount={resolvedCount}
+              distribution={resolvedDistribution}
             />
 
-            <Pressable
-              style={[styles.submitBtn, stars === 0 && styles.submitDisabled]}
-              disabled={stars === 0}
-              onPress={() => submitRoomRating(item.id, stars, tags, note)}
-            >
-              <Text style={styles.submitText}>
-                {stars > 0 ? `Submit ${stars}★ Rating` : 'Submit Rating'}
-              </Text>
-            </Pressable>
+            <ReviewComposer
+              targetType={targetType}
+              stars={stars}
+              onChangeStars={setStars}
+              availableTags={availableTags}
+              selectedTags={tags}
+              onToggleTag={toggleTag}
+              note={note}
+              onChangeNote={setNote}
+              onSubmit={handleSubmit}
+              submitting={submitting}
+              eligible={composerEligible}
+              ineligibleReason={composerIneligibleReason}
+              isOwner={isOwner}
+              hasExistingReview={hasExistingReview}
+              validationError={validationError}
+              submissionError={submissionError}
+            />
+
+            <ReviewsSection
+              heading="Recent Reviews"
+              averageRating={resolvedAverage}
+              reviewCount={resolvedCount}
+              distribution={resolvedDistribution}
+              reviews={resolvedReviews}
+              loading={resolvedLoading}
+              error={resolvedError}
+              onRetry={resolvedRetry}
+              onReportReview={onReportReview}
+              canCompose={false}
+            />
           </ScrollView>
         </Pressable>
       </Pressable>
@@ -128,39 +196,62 @@ export const RatingOverlayModal: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(24,24,27,0.56)', justifyContent: 'center', padding: 18 },
-  card: { maxHeight: '88%', backgroundColor: gray.white, borderRadius: 26, borderWidth: 1, borderColor: gray[300], padding: 18 },
-  content: { gap: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
-  kicker: { fontSize: 10, fontWeight: '700', color: gray[500], letterSpacing: 0.6 },
-  title: { fontSize: 16, fontWeight: '700', color: gray[900], marginTop: 2 },
-  sub: { fontSize: 11.5, color: gray[500] },
-  closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: gray[100], borderWidth: 1, borderColor: gray[200], alignItems: 'center', justifyContent: 'center' },
-  scoreBox: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 18, backgroundColor: gray[50], borderWidth: 1, borderColor: gray[200] },
-  scoreLeft: { alignItems: 'center', paddingRight: 14, borderRightWidth: 1, borderColor: gray[200], minWidth: 74 },
-  scoreNum: { fontSize: 26, fontWeight: '800', color: gray[900] },
-  scoreStars: { fontSize: 10, color: gray[800], letterSpacing: 1.5, marginTop: 2 },
-  scoreCnt: { fontSize: 10.5, color: gray[500], marginTop: 2 },
-  barsCol: { flex: 1, gap: 4 },
-  barRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  barLabel: { fontSize: 10, fontWeight: '600', color: gray[700], width: 22 },
-  barTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: gray[200], overflow: 'hidden' },
-  barFill: { height: '100%', backgroundColor: gray[900], borderRadius: 3 },
-  starSection: { alignItems: 'center', gap: 8 },
-  prompt: { fontSize: 13, fontWeight: '600', color: gray[900] },
-  starRow: { flexDirection: 'row', gap: 8 },
-  starBtn: { width: 44, height: 44, borderRadius: 14, backgroundColor: gray[100], borderWidth: 1, borderColor: gray[300], alignItems: 'center', justifyContent: 'center' },
-  starBtnActive: { backgroundColor: brand.primary, borderColor: brand.primary },
-  starChar: { fontSize: 20, color: gray[600] },
-  starCharActive: { color: brand.onPrimary },
-  starLabel: { fontSize: 12, fontWeight: '600', color: gray[700] },
-  tagsWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 },
-  tagChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: gray[50], borderWidth: 1, borderColor: gray[200] },
-  tagChipActive: { backgroundColor: brand.primary, borderColor: brand.primary },
-  tagText: { fontSize: 11, fontWeight: '500', color: gray[700] },
-  tagTextActive: { color: brand.onPrimary },
-  input: { height: 42, borderRadius: 999, paddingHorizontal: 16, backgroundColor: gray[50], borderWidth: 1, borderColor: gray[300], fontSize: 12.5, color: gray[900] },
-  submitBtn: { height: 44, borderRadius: 999, backgroundColor: brand.primary, alignItems: 'center', justifyContent: 'center' },
-  submitDisabled: { backgroundColor: gray[400] },
-  submitText: { color: brand.onPrimary, fontSize: 13, fontWeight: '600' },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(24,24,27,0.56)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  card: {
+    maxHeight: '88%',
+    backgroundColor: gray.white,
+    borderRadius: 26,
+    borderWidth: 1,
+    borderColor: gray[300],
+    padding: 18,
+  },
+  content: {
+    gap: 14,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  headerTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  kicker: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: gray[500],
+    letterSpacing: 0.6,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: gray[900],
+    marginTop: 2,
+  },
+  sub: {
+    fontSize: 11.5,
+    color: gray[500],
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: gray[100],
+    borderWidth: 1,
+    borderColor: gray[200],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeBtnDisabled: {
+    opacity: 0.45,
+  },
 });
+
+export default RatingOverlayModal;

@@ -1,6 +1,7 @@
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockData } from './mockData';
 import type { MockMessage, MockConversation } from './mockTypes';
+import type { Notification } from '../features/notifications/notificationApi';
 interface MessagingRecords {
   messages: () => MockMessage[];
   conversations: () => MockConversation[];
@@ -10,6 +11,7 @@ interface MessagingRecords {
 let records: MessagingRecords | undefined;
 let generation = 0;
 const messageListeners = new Set<(message: MockMessage) => void>();
+const notificationListeners = new Set<(notification: Notification) => void>();
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 // Adapter accessors reference mockApi's database; no second mutable message collection.
 export function bindMockMessaging(value: MessagingRecords): void {
@@ -38,6 +40,27 @@ export function subscribeMockMessages(receive: (message: MockMessage) => void): 
   return () => {
     messageListeners.delete(receive);
   };
+}
+export function subscribeMockNotifications(receive: (notification: Notification) => void): () => void {
+  requireMockMode();
+  notificationListeners.add(receive);
+  return () => {
+    notificationListeners.delete(receive);
+  };
+}
+export function emitMockNotification(notification: Notification & { userId: string }): void {
+  requireMockMode();
+  if (!records) return;
+  const session = records.session();
+  if (session.userId !== notification.userId) return;
+  const { userId: _owner, ...publicPayload } = notification;
+  for (const listener of [...notificationListeners]) {
+    try {
+      listener(clone(publicPayload));
+    } catch {
+      /* Local observer errors cannot duplicate mutations. */
+    }
+  }
 }
 export function recordMockSystemMessage(message: MockMessage, emit = true): void {
   requireMockMode();

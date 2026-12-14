@@ -1,4 +1,8 @@
 import { isMessListingId as uuid } from '@/src/features/mess/types';
+import {
+  NOTIFICATION_TYPES,
+  type NotificationType,
+} from '@/src/features/notifications/notificationApi';
 import { readVisit } from '@/src/features/rooms/visitApi';
 import type { RealtimeEvents } from './realtimeTypes';
 const object = (v: unknown): v is Record<string, unknown> =>
@@ -39,6 +43,23 @@ export function parseEvent<K extends keyof RealtimeEvents>(
         !Number.isInteger(v.readCount) ||
         Number(v.readCount) < 0 ||
         !timestamp(v.readAt)
+      )
+        return null;
+    } else if (channel === 'notifications') {
+      if (
+        !uuid(v.id as string) ||
+        !['TENANT', 'LISTER'].includes(v.audience as string) ||
+        !NOTIFICATION_TYPES.includes(v.type as NotificationType) ||
+        typeof v.title !== 'string' ||
+        !v.title.trim() ||
+        v.title.length > 160 ||
+        typeof v.body !== 'string' ||
+        (v.listingId !== null && !uuid(v.listingId as string)) ||
+        (v.conversationId !== null && !uuid(v.conversationId as string)) ||
+        typeof v.isRead !== 'boolean' ||
+        typeof v.createdAt !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}T.*Z$/.test(v.createdAt) ||
+        !timestamp(v.createdAt)
       )
         return null;
     } else if (

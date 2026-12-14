@@ -1,6 +1,8 @@
 import type { HistoryMessage } from '@/src/features/inbox/types';
+import type { Notification } from '@/src/features/notifications/notificationApi';
 export type ConnectionState =
   'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'ERROR';
+export type NotificationEvent = Notification;
 export interface MessageEvent extends Omit<HistoryMessage, 'visitCard'> {
   visitCard?: HistoryMessage['visitCard'];
   clientMessageId?: string | null;
@@ -27,5 +29,6 @@ export interface RealtimeErrorEvent {
 export interface RealtimeEvents {
   messages: MessageEvent;
   receipts: ReadReceiptEvent;
+  notifications: NotificationEvent;
   errors: RealtimeErrorEvent;
 }

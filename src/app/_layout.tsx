@@ -1,5 +1,10 @@
 import { messagingController } from '@/src/features/inbox/messagingController';
+import { notificationController, useNotificationResource } from '@/src/features/notifications/notificationResource';
+import { reviewController } from '@/src/features/reviews/reviewResource';
+import { InAppNotificationBanner } from '@/src/features/notifications/InAppNotificationBanner';
 import { realtimeManager } from '@/src/lib/realtime/realtimeManager';
+import { View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import '@/global.css';
 
 import { useEffect } from 'react';
@@ -32,9 +37,14 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
+  useEffect(() => notificationController.start(), []);
+  useEffect(() => reviewController.start(), []);
   useEffect(() => realtimeManager.start(), []);
   useEffect(() => messagingController.start(), []);
   const { colorScheme } = useColorScheme();
+  const banner = useNotificationResource(state => state.banner);
+  const resourceOwner = useNotificationResource(state => state.owner);
+  const authUser = useAuthStore(state => state.user);
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const isGuest = useAuthStore(state => state.isGuest);
   const isHydrated = useAuthStore(state => state.isHydrated);
@@ -98,6 +108,33 @@ export default function RootLayout() {
       <MessDetailModal />
       <RatingOverlayModal />
       <PortalHost />
+      {isAuthenticated && !isGuest && banner && resourceOwner === authUser ? (
+        <View
+          pointerEvents="box-none"
+          style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}
+        >
+          <SafeAreaView edges={['top']} pointerEvents="box-none">
+            <InAppNotificationBanner
+              visible
+              badge={banner.audience === 'LISTER' ? 'For Lister / Owner' : 'For Tenant'}
+              title={banner.title}
+              body={banner.body}
+              onDismiss={() => notificationController.dismissBanner()}
+              onPress={() => {
+                const target = banner;
+                notificationController.dismissBanner();
+                if (target.conversationId) {
+                  router.push({ pathname: '/chat/[id]', params: { id: target.conversationId } });
+                } else if (target.listingId) {
+                  router.push({ pathname: '/room/[id]', params: { id: target.listingId } });
+                } else {
+                  router.push('/list');
+                }
+              }}
+            />
+          </SafeAreaView>
+        </View>
+      ) : null}
       {MockModeIndicator ? <MockModeIndicator /> : null}
     </ThemeProvider>
   );

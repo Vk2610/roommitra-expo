@@ -10,6 +10,7 @@ import { useInboxResource } from './inboxResource';
 import { toInboxItem } from './inboxMapping';
 import type { Conversation } from './types';
 export function InboxContainer() {
+  const unreadAlerts = useAlertBannerStore(s => s.unreadNotifCount);
   const owner = useAuthStore((s) => s.user),
     auth = useAuthStore((s) => s.isAuthenticated),
     revision = useInboxResource((s) => s.revision),
@@ -84,6 +85,8 @@ export function InboxContainer() {
     chatRows = rows.filter((c) => !c.hasVisitRequest);
   return (
     <InboxScreen
+      unreadAlertsCount={unreadAlerts}
+      onPressAlerts={() => router.push('/notifications')}
       activeTab={tab}
       onTabChange={setTab}
       conversations={(tab === 'ALL' ? rows : tab === 'VISIT_REQUESTS' ? visitRows : chatRows).map(

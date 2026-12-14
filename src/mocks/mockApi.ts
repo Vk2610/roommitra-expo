@@ -7,7 +7,14 @@ import type { MockSeed } from './mockTypes';
 import { mockData } from './mockData';
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockTokens } from './mockAuth';
-import { bindMockMessaging, isMockMessageRead, markMockMessagesRead, recordMockSystemMessage, resetMockMessages } from './mockMessaging';
+import {
+  bindMockMessaging,
+  emitMockNotification,
+  isMockMessageRead,
+  markMockMessagesRead,
+  recordMockSystemMessage,
+  resetMockMessages,
+} from './mockMessaging';
 import type {
   CreateMessInput,
   CreatedMessListing,
@@ -19,6 +26,11 @@ import type {
 } from '../features/mess/types';
 import { GRAPHQL_INT_MAX, normalizeCreateMessInput } from '../features/mess/messPublication';
 import { normalizeMessEnquiry } from '../features/mess/messEnquiry';
+import type {
+  NotificationPreferences,
+  NotificationType,
+} from '../features/notifications/notificationApi';
+import type { ReviewSummaryResult } from '../features/reviews/reviewApi';
 
 export class MockApiError extends Error {
   constructor(
@@ -45,6 +57,145 @@ const billTokens = new Map<string, number>();
 const passwords = new Map<string, string>();
 const savedByUser = new Map<string, string[]>();
 const historyByUser = new Map<string, string[]>();
+const notificationPrefs = new Map<string, NotificationPreferences>();
+
+function defaultMockPreferences(): NotificationPreferences {
+  return {
+    inquiryAlertsEnabled: true,
+    listingChangeAlertsEnabled: true,
+    newListingAlertsEnabled: false,
+  };
+}
+function userNotificationPrefs(userId: string): NotificationPreferences {
+  let prefs = notificationPrefs.get(userId);
+  if (!prefs) {
+    prefs = defaultMockPreferences();
+    notificationPrefs.set(userId, prefs);
+  }
+  return clone(prefs);
+}
+function shouldDeliverMockNotification(userId: string, type: NotificationType): boolean {
+  const prefs = userNotificationPrefs(userId);
+  switch (type) {
+    case 'VISIT_REQUEST':
+    case 'VISIT_CONFIRMED':
+    case 'VISIT_RESPONSE':
+    case 'NEW_MESSAGE':
+      return prefs.inquiryAlertsEnabled;
+    case 'LISTING_UPDATED':
+    case 'REPORT_REVIEWED':
+      return prefs.listingChangeAlertsEnabled;
+    case 'NEW_LISTING_ALERT':
+      return prefs.newListingAlertsEnabled;
+  }
+}
+export function pushMockNotification(
+  entry: import('../features/notifications/notificationApi').Notification & { userId: string }
+): void {
+  requireMockMode();
+  const data = db();
+  if (!shouldDeliverMockNotification(entry.userId, entry.type)) return;
+  if (data.notifications.some((n) => n.id === entry.id)) return;
+  data.notifications.push(clone(entry));
+  emitMockNotification(entry);
+}
+function emptyMockReviewSummary(): ReviewSummaryResult {
+  return {
+    avgRating: 0.0,
+    totalCount: 0,
+    distribution: ([5, 4, 3, 2, 1] as const).map((stars) => ({
+      stars,
+      count: 0,
+      percentage: 0,
+    })),
+    reviews: [],
+  };
+}
+function buildMockReviews(
+  targetType: 'ROOM' | 'MESS',
+  targetId: string,
+  avgRating: number,
+  totalCount: number
+): ReviewSummaryResult {
+  if (totalCount <= 0) return emptyMockReviewSummary();
+  const c5 = Math.max(1, Math.round(totalCount * 0.6));
+  const c4 = Math.max(0, Math.round(totalCount * 0.25));
+  const c3 = Math.max(0, Math.round(totalCount * 0.1));
+  const c2 = Math.max(0, Math.min(totalCount - c5 - c4 - c3, Math.floor(totalCount * 0.03)));
+  const c1 = Math.max(0, totalCount - c5 - c4 - c3 - c2);
+  const counts: Array<[1 | 2 | 3 | 4 | 5, number]> = [
+    [5, c5],
+    [4, c4],
+    [3, c3],
+    [2, c2],
+    [1, c1],
+  ];
+  const distribution = counts.map(([stars, count]) => ({
+    stars,
+    count,
+    percentage: Math.round((count / totalCount) * 100),
+  }));
+  const seed = Number.parseInt(targetId.slice(-4), 16) || 1;
+  const suffix = targetId.slice(-4).toLowerCase();
+  const baseDate = Date.UTC(2026, 10, 20, 12, 0, 0);
+  const sampleReviews =
+    targetType === 'ROOM'
+      ? [
+          {
+            id: `70000000-0000-4000-8000-00000001${suffix}`,
+            targetType: 'ROOM' as const,
+            targetId,
+            reviewerName: 'Rohan Kulkarni',
+            stars: 5,
+            feedbackTags: ['Clean Room', '24x7 Water', 'Safe Locality'],
+            note: 'Quiet street near the college road, water supply is reliable and owner responds quickly.',
+            isVerifiedStay: true,
+            createdAt: new Date(baseDate - (seed % 5) * 86400000).toISOString(),
+          },
+          {
+            id: `70000000-0000-4000-8000-00000002${suffix}`,
+            targetType: 'ROOM' as const,
+            targetId,
+            reviewerName: 'Sneha Joshi',
+            stars: 4,
+            feedbackTags: ['Value for Money', 'Verified Owner'],
+            note: 'Good natural light and ventilation. Exactly matched the listing photos.',
+            isVerifiedStay: false,
+            createdAt: new Date(baseDate - ((seed % 5) + 4) * 86400000).toISOString(),
+          },
+        ]
+      : [
+          {
+            id: `71000000-0000-4000-8000-00000001${suffix}`,
+            targetType: 'MESS' as const,
+            targetId,
+            reviewerName: 'Aditya Deshpande',
+            stars: 5,
+            feedbackTags: ['Home-style Food', 'Hygienic', 'On-time Tiffin'],
+            note: 'Consistent taste and clean dining space. Sunday special thali is great value.',
+            isVerifiedStay: false,
+            createdAt: new Date(baseDate - (seed % 4) * 86400000).toISOString(),
+          },
+          {
+            id: `71000000-0000-4000-8000-00000002${suffix}`,
+            targetType: 'MESS' as const,
+            targetId,
+            reviewerName: 'Pooja Patil',
+            stars: 4,
+            feedbackTags: ['Good Quantity', 'Value for Money'],
+            note: 'Fresh rotis served hot during lunch hours.',
+            isVerifiedStay: false,
+            createdAt: new Date(baseDate - ((seed % 4) + 5) * 86400000).toISOString(),
+          },
+        ];
+
+  return {
+    avgRating: Number(avgRating.toFixed(1)),
+    totalCount,
+    distribution,
+    reviews: sampleReviews.slice(0, Math.min(totalCount, sampleReviews.length)),
+  };
+}
 
 function db(): MockSeed {
   requireMockMode();
@@ -133,6 +284,7 @@ export function resetMockDatabase(): void {
   passwords.clear();
   savedByUser.clear();
   historyByUser.clear();
+  notificationPrefs.clear();
   resetMockMessages();
   db();
 }
@@ -483,7 +635,7 @@ function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
  const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:clone(visit),read:false,createdAt:now};
  data.visits.push(visit);recordMockSystemMessage(message);
- data.notifications.push({id:uuid(),userId:owner,title:'Visit request received',read:false,createdAt:now});
+ pushMockNotification({id:uuid(),userId:owner,audience:'LISTER',type:'VISIT_REQUEST',title:'Visit request received',body:`${user.name} requested a visit for ${input.visitDate}.`,listingId:room.id,conversationId:conversation.id,isRead:false,createdAt:now});
  bookingKeys.set(input.idempotencyKey,{owner:user.id,signature,result:clone(result)});return result;
 }
 
@@ -563,6 +715,70 @@ export async function mockGraphql(
     data = db();
   let result: unknown;
   switch (operation) {
+    case 'notifications': {
+      const audience = v.audience ?? 'ALL';
+      validate(['ALL', 'TENANT', 'LISTER'].includes(audience as string), 'Invalid notification audience.');
+      const userId = currentUser().id;
+      result = empty ? [] : data.notifications
+        .filter(n => n.userId === userId && (audience === 'ALL' || n.audience === audience))
+        .slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+        .slice(0, 50)
+        .map(({ userId: _owner, ...notification }) => notification);
+      break;
+    }
+    case 'markAllNotificationsRead': {
+      const userId = currentUser().id;
+      data.notifications.forEach(n => { if (n.userId === userId) n.isRead = true; });
+      result = true;
+      break;
+    }
+    case 'notificationPreferences': {
+      result = userNotificationPrefs(currentUser().id);
+      break;
+    }
+    case 'updateNotificationPreferences': {
+      const userId = currentUser().id;
+      const input = v.input as Record<string, unknown>;
+      const allowedKeys = [
+        'inquiryAlertsEnabled',
+        'listingChangeAlertsEnabled',
+        'newListingAlertsEnabled',
+      ];
+      validate(
+        Boolean(input) &&
+          typeof input === 'object' &&
+          !Array.isArray(input) &&
+          Object.keys(input).length === 3 &&
+          allowedKeys.every((key) => typeof input[key] === 'boolean'),
+        'Invalid notification preferences input.'
+      );
+      const updated: NotificationPreferences = {
+        inquiryAlertsEnabled: input.inquiryAlertsEnabled as boolean,
+        listingChangeAlertsEnabled: input.listingChangeAlertsEnabled as boolean,
+        newListingAlertsEnabled: input.newListingAlertsEnabled as boolean,
+      };
+      notificationPrefs.set(userId, updated);
+      result = clone(updated);
+      break;
+    }
+    case 'roomReviews': {
+      validate(isUuid(v.listingId), 'A valid room listing UUID is required.');
+      const room = data.rooms.find((item) => item.id === v.listingId);
+      if (!room) fail('NOT_FOUND', 'Mock room not found.');
+      result = empty
+        ? emptyMockReviewSummary()
+        : buildMockReviews('ROOM', room.id, room.avgRating, room.reviewCount);
+      break;
+    }
+    case 'messReviews': {
+      validate(isUuid(v.messId), 'A valid mess listing UUID is required.');
+      const mess = data.messes.find((item) => item.id === v.messId);
+      if (!mess) fail('NOT_FOUND', 'Mock mess not found.');
+      result = empty
+        ? emptyMockReviewSummary()
+        : buildMockReviews('MESS', mess.id, mess.avgRating, mess.reviewCount);
+      break;
+    }
     case 'supportedCities':
       result = empty ? [] : data.cities;
       break;

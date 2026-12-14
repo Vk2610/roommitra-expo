@@ -19,11 +19,13 @@ export const useRealtimeState = create<{
 const destinations = {
   messages: '/user/queue/messages',
   receipts: '/user/queue/read-receipts',
+  notifications: '/user/queue/notifications',
   errors: '/user/queue/errors',
 } as const;
 type Listener = { owner: object; channel: keyof RealtimeEvents; receive: (value: never) => void };
 const listeners = new Set<Listener>();
 let unsubscribeMockMessages: (() => void) | null = null;
+let unsubscribeMockNotifications: (() => void) | null = null;
 let client: Client | null = null,
   subscriptions: StompSubscription[] = [],
   generation = 0,
@@ -41,6 +43,8 @@ function eligible() {
 function disconnect() {
   unsubscribeMockMessages?.();
   unsubscribeMockMessages = null;
+  unsubscribeMockNotifications?.();
+  unsubscribeMockNotifications = null;
   generation++;
   const previous = client;
   client = null;
@@ -112,8 +116,11 @@ function reconcile() {
       useRealtimeState.setState({ transport: mock ? 'mock' : 'native' });
       status(hadConnection ? 'RECONNECTING' : 'CONNECTING');
       if (mock) {
-        const { subscribeMockMessages, isMockMessageRead } =
-          await import('@/src/mocks/mockMessaging');
+        const {
+          subscribeMockMessages,
+          subscribeMockNotifications,
+          isMockMessageRead,
+        } = await import('@/src/mocks/mockMessaging');
         if (!current()) return;
         unsubscribeMockMessages = subscribeMockMessages((message) => {
           if (!current()) return;
@@ -132,6 +139,11 @@ function reconcile() {
             })
           );
           if (event) deliver('messages', event, owner);
+        });
+        unsubscribeMockNotifications = subscribeMockNotifications((notification) => {
+          if (!current()) return;
+          const event = parseEvent('notifications', JSON.stringify(notification));
+          if (event) deliver('notifications', event, owner);
         });
         const recovery = hadConnection;
         status('CONNECTED');

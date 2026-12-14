@@ -37,7 +37,7 @@ export interface MockSeed {
   recentSearches: string[];
   conversations: MockConversation[];
   messages: MockMessage[];
-  notifications: { id: string; userId: string; title: string; read: boolean; createdAt: string }[];
+  notifications: (import('../features/notifications/notificationApi').Notification & { userId: string })[];
   enquiries: {
     id: string;
     messId: string;

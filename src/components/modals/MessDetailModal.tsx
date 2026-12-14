@@ -3,7 +3,10 @@ import { Modal, View, Text, Pressable, ScrollView, Linking, StyleSheet } from 'r
 import { gray } from '../../theme/colors';
 import { brand } from '../../theme/brandVariables';
 import { useFilterStore } from '../../store/filterStore';
+import { useAuthStore } from '../../store/authStore';
 import { formatINR } from '../../lib/currency';
+import { ReviewsSection } from '../../features/reviews/ReviewsSection';
+import { useReviews } from '../../features/reviews/reviewResource';
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, CloseIcon } from '../common/Icons';
 import { PublicImage } from '../media/PublicImage';
 import {
@@ -26,7 +29,13 @@ export interface MessDetailModalProps {
 export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
   const onSubmitEnquiry = props?.onSubmitEnquiry;
   const { selectedMessId, openMessDetail } = useFilterStore();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated && !s.isGuest);
   const detail = useMessDetail(selectedMessId);
+  const reviewsState = useReviews(
+    'MESS',
+    selectedMessId,
+    Boolean(selectedMessId && isAuthenticated)
+  );
   const [enquirySheetOpen, setEnquirySheetOpen] = useState(false);
   const [enquirySubmitting, setEnquirySubmitting] = useState(false);
   const [enquiryToast, setEnquiryToast] = useState<string | null>(null);
@@ -239,6 +248,19 @@ const MessDetailContent: React.FC<{
           </Text>
         ) : null}
         <Text style={styles.sub}>Posted: {mess.createdAt}</Text>
+        <View style={styles.reviewsWrap}>
+          <ReviewsSection
+            averageRating={reviewsState.data ? reviewsState.data.avgRating : mess.avgRating}
+            reviewCount={reviewsState.data ? reviewsState.data.totalCount : mess.reviewCount}
+            distribution={reviewsState.data?.distribution ?? null}
+            reviews={reviewsState.reviews}
+            loading={reviewsState.loading}
+            error={reviewsState.error}
+            onRetry={reviewsState.retry}
+            emptyMessage="Mess reviews will appear here."
+            canCompose={false}
+          />
+        </View>
         {phoneUri ? (
           <>
             <Text style={styles.menu}>Contact: {mess.contactPhone}</Text>
@@ -365,6 +387,7 @@ const styles = StyleSheet.create({
   name: { fontSize: 17, fontWeight: '700', color: gray[900] },
   sub: { fontSize: 12, color: gray[500] },
   timingRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  reviewsWrap: { marginTop: 14 },
   timingText: { fontSize: 12, fontWeight: '600', color: gray[800], flex: 1 },
   rates: { flexDirection: 'row', gap: 8 },
   rateBox: {

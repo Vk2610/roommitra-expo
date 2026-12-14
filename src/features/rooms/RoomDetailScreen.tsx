@@ -23,6 +23,9 @@ import { MovingInCostCard } from './MovingInCostCard';
 import { type Cost, roomApi, toRoom } from './roomApi';
 import { useRoomResource } from './useRoomResource';
 import { VerificationBadgeNote } from './VerificationBadgeNote';
+import { ReviewsSection } from '../reviews/ReviewsSection';
+import { useReviews } from '../reviews/reviewResource';
+import { ReviewsSection } from '../reviews/ReviewsSection';
 import { ScheduleVisitSheet } from './components/ScheduleVisitSheet';
 import { VisitBookingConfirmation } from './components/VisitBookingConfirmation';
 import { useVisitBooking } from './useVisitBooking';
@@ -56,8 +59,10 @@ interface Props {
 export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isGuest = useAuthStore((s) => s.isGuest);
   const city = useCityStore((s) => s.city);
   const { savedIds, toggleSaved, openHoverPeek, openRatingModal } = useFilterStore();
+  const reviewsState = useReviews('ROOM', id ?? null, isAuthenticated && !isGuest);
   const [slideIdx, setSlideIdx] = useState(0);
   const [refreshedEstimate, setRefreshedEstimate] = useState<{
     listingId: string;
@@ -499,6 +504,19 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
               )}
             </View>
           </View>
+
+          {/* Reviews & Ratings Presentation Entry Point */}
+          <ReviewsSection
+            averageRating={reviewsState.data ? reviewsState.data.avgRating : item.rating}
+            reviewCount={reviewsState.data ? reviewsState.data.totalCount : item.reviews}
+            distribution={reviewsState.data?.distribution ?? null}
+            reviews={reviewsState.reviews}
+            loading={reviewsState.loading}
+            error={reviewsState.error}
+            onRetry={reviewsState.retry}
+            emptyMessage="Verified stay reviews will appear here."
+            canCompose={false}
+          />
 
           {/* Report Suspicious Listing (SRS 4.6) */}
           <Pressable

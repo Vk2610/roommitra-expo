@@ -37,6 +37,9 @@ let active: string | null = null,
   readTimer: ReturnType<typeof setTimeout> | undefined,
   inboxTimer: ReturnType<typeof setTimeout> | undefined,
   epoch = 0;
+export function getActiveConversationId(): string | null {
+  return active;
+}
 const ackTimers = new Map<string, ReturnType<typeof setTimeout>>(),
   readMarkers = new Map<string, string>(),
   seen = new Set<string>();

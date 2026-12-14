@@ -11,7 +11,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { CheckCircle2, LogOut, MapPin, Pencil, Phone, ShieldAlert, Trash2 } from 'lucide-react-native';
+import {
+  Bell,
+  CheckCircle2,
+  ChevronRight,
+  LogOut,
+  MapPin,
+  Pencil,
+  Phone,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
 import type { SignupRole } from '../types';
@@ -210,6 +220,20 @@ export const ProfileScreen: React.FC = () => {
 
         <Pressable style={styles.card} onPress={() => router.push('/my-visits')} accessibilityRole="button">
           <Text style={styles.sectionTitle}>Scheduled Visits</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.card]}
+          onPress={() => router.push('/notification-preferences')}
+          accessibilityRole="button"
+          accessibilityLabel="Notification Preferences"
+        >
+          <View style={styles.navRow}>
+            <View style={styles.navRowLeft}>
+              <Bell size={16} color={gray[900]} />
+              <Text style={styles.sectionTitle}>Notification Preferences</Text>
+            </View>
+            <ChevronRight size={16} color={gray[500]} />
+          </View>
         </Pressable>
         <View style={styles.card}>
           <View style={styles.profileTop}>
@@ -446,6 +470,17 @@ const styles = StyleSheet.create({
   },
   unverifiedText: { fontSize: 11, fontWeight: '700', color: '#B45309' },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: gray[900] },
+  navRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  navRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   sectionNote: { fontSize: 12.5, lineHeight: 18, color: gray[600] },
   otpRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   otpInput: {

@@ -59,6 +59,21 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
 - Existing profile, room, mess-photo and electricity-bill upload controls keep selection/preview;
   uploads simulate a pending interval and return local image references. Bill verification is
   explicitly fictional and expires after 24 hours.
+- Notification Preferences (`/notification-preferences`, accessible from Profile) use
+  `notificationPreferences` and `updateNotificationPreferences` with per-user persistence
+  (defaults: `inquiryAlertsEnabled: true`, `listingChangeAlertsEnabled: true`,
+  `newListingAlertsEnabled: false`). Mock notification producers gate new notifications on
+  the recipient's preferences without deleting historical notifications or altering chat unread
+  counts, and `resetMockDatabase()` restores default preferences.
+- Real-time notifications (`/user/queue/notifications`) are delivered socket-free in Mock Mode
+  through the shared `realtimeManager` transport (`subscribeMockNotifications`), isolated to the
+  active mock user, deduplicated by notification ID, and automatically reconciled on reconnect or
+  foreground resume.
+- Room and Mess review queries (`roomReviews`, `messReviews`) return contract-compatible
+  server-style aggregates (`avgRating`, `totalCount`, five-bucket `distribution`, and `reviews`
+  with `targetType`, `targetId`, `stars`, `feedbackTags`, and `isVerifiedStay` — always `false`
+  for `MESS` reviews), honor `empty` and error scenarios, and return `avgRating: 0.0`,
+  `totalCount: 0`, and five zeroed buckets for listings with `reviewCount: 0`.
 - The indicator's My Listings link opens the existing `/list` route, which currently has no
   Profile link. No new route or production navigation was added.
 
@@ -125,8 +140,26 @@ payloads can be generated for the counterpart, but simultaneous two-device recei
 emulated by this single-session adapter. Read bubbles also reconcile from canonical history.
 Opening Inbox does not mark messages read. Counts derive from full participant-owned records.
 
-Notification fixtures and existing local booking notices remain fixture behavior only. Phase 6,
-notification APIs/subscriptions and listing deletion are not implemented by this task.
+### Task 6.03 — notification query and mark-all-read
+
+`notifications(audience)` and `markAllNotificationsRead` use the shared authenticated GraphQL
+mock dispatcher. Rows are isolated by current user, filtered by ALL/TENANT/LISTER, ordered newest
+first and capped at 50 after filtering. The internal userId is not returned. Mark-all updates every
+notification owned by the current user across audiences, including rows outside the fetched 50;
+it never changes chat messages or Inbox unread counts. Read state persists in memory until reset/reload.
+Fixtures include both audiences, read/unread states, conversation/room/My Posts navigation and a
+separate user's notification. Visit booking now creates the same contract-compatible notification
+shape while retaining the existing booking/conversation/SYSTEM-message behavior.
+
+Existing slow, network, validation, unauthorized, forbidden, not-found and empty scenarios apply
+before mutation. Empty queries return []; mark-all remains idempotent and returns true even with
+no unread rows, as contracted. Reset restores fixtures; existing user/token/reset guards
+reject delayed results. No scenarios or runtime checks were executed for Task 6.03.
+
+The bell count is derived only from unread rows in the latest-50 ALL collection; it is not a
+complete historical unread total. Audience tab counts describe available capped collections,
+not paginated totals. Notification preferences and STOMP notification delivery remain unimplemented;
+the in-app banner component is reserved for Task 6.06. Listing deletion remains unimplemented.
 
 ### Phase 5 scenario targeting (NOT EXECUTED)
 
