@@ -38,7 +38,7 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
 - The current legacy `UserProfile` requires a signup role; the fixture uses `TENANT`. This does not
   restrict posting or assign a global mess posting role. Mess roles stay per listing.
 - Automatic sign-in is preferred. To test login after logout: `tester@roommitra.example` /
-  `MockRoomMitra!123`. OTP for intentionally testing the verification form: `123456`.
+  `12345678`. OTP for intentionally testing the verification form: `123456`.
 - 18 rooms and 12 messes across Satara, Pune and Kolhapur; use the existing city picker.
 - Room feeds/search/filter/sort/map pins/details/cost estimates, saved rooms, search history,
   My Listings, create/edit rooms, occupancy/booked state, profile edits and account actions.

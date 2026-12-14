@@ -208,7 +208,7 @@ export const mockData = {
       message: 'Can I visit this week?',
     },
   ],
-  credentials: { email: users[0].email, password: 'MockRoomMitra!123', otp: '123456' },
+  credentials: { email: users[0].email, password: '12345678', otp: '123456' },
   mockAccessToken: 'roommitra-dev-mock-access',
   mockRefreshToken: 'roommitra-dev-mock-refresh',
 };

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { hookRunner } = require('./mess-test-helpers.cjs');
 const root = path.resolve(__dirname, '..');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -534,9 +535,7 @@ test('registration, OTP, login and account deletion validate input and isolate m
   assert.equal(await h.auth.getState().deleteAccount('Mock deletion test'), true);
   assert.equal(h.auth.getState().isAuthenticated, false);
   await assert.rejects(api.login('another@roommitra.example', 'MockPassword123'));
-  await h.auth
-    .getState()
-    .applyAuthPayload(await api.login('tester@roommitra.example', 'MockRoomMitra!123'));
+  await h.auth.getState().applyAuthPayload(await api.login('tester@roommitra.example', '12345678'));
   assert.equal((await h.room.wishlist()).myWishlist.length, originalSaved);
   assert.deepEqual(h.storageCalls, []);
   assert.equal(h.requests.length, 0);
@@ -632,4 +631,76 @@ test('PublicImage resolves fixture URLs to bundled sources and map adapters do n
     assert.ok(!nodes(map).some((node) => node.type === 'RealNativeMap'));
   }
   assert.equal(h.requests.length, 0);
+});
+
+test('LoginScreen manually accepts 12345678 before and after reset and rejects incorrect passwords', async () => {
+  const runner = hookRunner();
+  const jsx = (type, props) => ({ type, props });
+  const h = harness({
+    overrides: {
+      react: runner.react,
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      'lucide-react-native': { Mail: 'Mail', Lock: 'Lock' },
+      '../components/AuthButton': { AuthButton: 'AuthButton' },
+      '../components/AuthHeader': { AuthHeader: 'AuthHeader' },
+      '../components/AuthInput': { AuthInput: 'AuthInput' },
+      '../components/AuthLayout': { AuthLayout: 'AuthLayout' },
+      '../components/AuthSegmentedControl': { AuthSegmentedControl: 'AuthSegmentedControl' },
+    },
+  });
+  await h.boot();
+  // Only native views and React lifecycle are simulated; all login services/stores are real modules.
+  h.overrides['@/src/store/authStore'] = { useAuthStore: (select) => select(h.auth.getState()) };
+  const { LoginScreen } = h.load('src/features/auth/screens/LoginScreen.tsx');
+  const storage = h.load('src/lib/tokenStorage.ts').tokenStorage;
+  const render = () => runner.run(() => LoginScreen());
+  function nodes(value) {
+    if (!value || typeof value !== 'object') return [];
+    if (Array.isArray(value)) return value.flatMap(nodes);
+    return [value, ...nodes(value.props?.children)];
+  }
+  const input = (label) =>
+    nodes(runner.value).find((node) => node.type === 'AuthInput' && node.props.label === label);
+  const button = () => nodes(runner.value).find((node) => node.type === 'AuthButton');
+
+  for (const afterReset of [false, true]) {
+    await h.auth.getState().logout();
+    if (afterReset) h.api.resetMockDatabase();
+    h.routes.length = 0;
+    render();
+    input('Email Address').props.onChangeText('tester@roommitra.example');
+    render();
+    input('Password').props.onChangeText('wrong-password');
+    render();
+    await button().props.onPress();
+    render();
+    assert.equal(h.auth.getState().isAuthenticated, false);
+    assert.equal(await storage.getAccessToken(), null);
+    assert.equal(h.routes.length, 0);
+    assert.ok(
+      nodes(runner.value).some(
+        (node) => node.type === 'Text' && node.props.children === 'Invalid mock login credentials.'
+      )
+    );
+    assert.equal(button().props.label, 'Log In');
+
+    input('Password').props.onChangeText('12345678');
+    render();
+    await button().props.onPress();
+    render();
+    assert.equal(
+      h.auth.getState().isAuthenticated,
+      true,
+      afterReset ? 'manual login after reset' : 'manual login before reset'
+    );
+    assert.equal(h.auth.getState().user.email, 'tester@roommitra.example');
+    assert.equal(h.auth.getState().pendingPhoneVerification, false);
+    assert.equal(await storage.getAccessToken(), 'roommitra-dev-mock-access');
+    assert.equal(await storage.getRefreshToken(), 'roommitra-dev-mock-refresh');
+    assert.equal(h.routes.at(-1), '/');
+    assert.equal(button().props.label, 'Log In');
+  }
+  assert.equal(h.requests.length, 0);
+  assert.deepEqual(h.storageCalls, []);
+  runner.unmount();
 });
