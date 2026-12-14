@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -17,6 +17,7 @@ export const WishlistScreen: React.FC = () => {
   const userId = useAuthStore(s => s.user?.id ?? null);
   const city = useCityStore(s => s.city);
   const { savedIds, toggleSaved } = useFilterStore();
+  const [savedTab, setSavedTab] = useState<'ROOMS' | 'MESS'>('ROOMS');
 
   const resource = useRoomResource('wishlist', roomApi.wishlist, Boolean(isAuthenticated));
 
@@ -82,30 +83,62 @@ export const WishlistScreen: React.FC = () => {
         </View>
       </View>
 
-      <Text onPress={resource.refresh}>
-        {resource.error || (resource.loading ? 'Loading wishlist…' : '')}
-      </Text>
-      <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-        {savedListings.length > 0 ? (
-          savedListings.map(item => (
-            <RichRoomCard
-              key={item.id}
-              item={item}
-              city={city}
-              isLiked
-              onPress={() => router.push({ pathname: '/room/[id]', params: { id: item.id } })}
-              onToggleSave={() => toggleSaved(item.id)}
-            />
-          ))
-        ) : (
+      <View style={styles.tabsRow} accessibilityRole="tablist">
+        <Pressable
+          style={[styles.tabPill, savedTab === 'ROOMS' && styles.tabPillActive]}
+          onPress={() => setSavedTab('ROOMS')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: savedTab === 'ROOMS' }}
+        >
+          <Text style={[styles.tabText, savedTab === 'ROOMS' && styles.tabTextActive]}>Rooms</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.tabPill, savedTab === 'MESS' && styles.tabPillActive]}
+          onPress={() => setSavedTab('MESS')}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: savedTab === 'MESS' }}
+        >
+          <Text style={[styles.tabText, savedTab === 'MESS' && styles.tabTextActive]}>Mess</Text>
+        </Pressable>
+      </View>
+
+      {savedTab === 'ROOMS' ? (
+        <>
+          <Text onPress={resource.refresh}>
+            {resource.error || (resource.loading ? 'Loading wishlist…' : '')}
+          </Text>
+          <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+            {savedListings.length > 0 ? (
+              savedListings.map(item => (
+                <RichRoomCard
+                  key={item.id}
+                  item={item}
+                  city={city}
+                  isLiked
+                  onPress={() => router.push({ pathname: '/room/[id]', params: { id: item.id } })}
+                  onToggleSave={() => toggleSaved(item.id)}
+                />
+              ))
+            ) : (
+              <View style={styles.emptyCard}>
+                <Text style={styles.emptyTitle}>No saved stays yet</Text>
+                <Text style={styles.emptySubtitle}>
+                  Tap the heart on a stay to add it to your wishlist.
+                </Text>
+              </View>
+            )}
+          </ScrollView>
+        </>
+      ) : (
+        <View style={styles.list}>
           <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>No saved stays yet</Text>
+            <Text style={styles.emptyTitle}>Saved mess listings unavailable</Text>
             <Text style={styles.emptySubtitle}>
-              Tap the heart on a stay to add it to your wishlist.
+              Backend saved/wishlist support for mess listings is not yet available.
             </Text>
           </View>
-        )}
-      </ScrollView>
+        </View>
+      )}
     </SafeAreaView>
   );
 };
@@ -135,6 +168,26 @@ const styles = StyleSheet.create({
   headerText: { flex: 1 },
   title: { fontSize: 17, fontWeight: '700', color: gray[900] },
   subtitle: { fontSize: 11.5, color: gray[500], marginTop: 1 },
+  tabsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  tabPill: {
+    flex: 1,
+    height: 38,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: gray[300],
+    backgroundColor: gray.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabPillActive: { backgroundColor: gray[900], borderColor: gray[900] },
+  tabText: { fontSize: 13, fontWeight: '600', color: gray[700] },
+  tabTextActive: { color: gray.white, fontWeight: '700' },
   guestWrap: { flex: 1, padding: 18 },
   guestCard: {
     backgroundColor: gray.white,

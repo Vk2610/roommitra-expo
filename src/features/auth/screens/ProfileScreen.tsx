@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -13,22 +13,34 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import {
   Bell,
+  Calendar,
   CheckCircle2,
-  ChevronRight,
+  Clock,
+  Heart,
+  HelpCircle,
+  Info,
   LogOut,
-  MapPin,
-  Pencil,
+  MessageSquare,
   Phone,
+  Settings,
+  Share2,
+  Shield,
   ShieldAlert,
-  Trash2,
+  SlidersHorizontal,
 } from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
+import { ConfirmationModal } from '../components/profile/ConfirmationModal';
+import { GuestProfileView } from '../components/profile/GuestProfileView';
+import { ProfileMenuSection } from '../components/profile/ProfileMenuSection';
+import { ProfileQuickStats } from '../components/profile/ProfileQuickStats';
 import { normalizeIndianPhone, validateOtp } from '../validation';
 import { PublicImage } from '@/src/components/media/PublicImage';
+import { useMyMessesStore } from '@/src/features/mess/myMessesStore';
+import { useMyListingsStore } from '@/src/features/rooms/myListingsStore';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
-import { useCityStore } from '@/src/store/cityStore';
+import { useFilterStore } from '@/src/store/filterStore';
 import { gray } from '@/src/theme/colors';
 
 const RATE_LIMIT_COOLDOWN_SECONDS = 30;
@@ -36,12 +48,16 @@ const RATE_LIMIT_COOLDOWN_SECONDS = 30;
 export const ProfileScreen: React.FC = () => {
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const user = useAuthStore(state => state.user);
-  const discoveryCity = useCityStore(state => state.city);
-  const setCityModalVisible = useCityStore(state => state.setCityModalVisible);
   const refreshMe = useAuthStore(state => state.refreshMe);
   const setUser = useAuthStore(state => state.setUser);
   const logout = useAuthStore(state => state.logout);
-  const deleteAccount = useAuthStore(state => state.deleteAccount);
+
+  const savedIds = useFilterStore(s => s.savedIds);
+  const totalSavedCount = useFilterStore(s => s.totalSavedCount);
+  const myListings = useMyListingsStore(s => s.listings);
+  const myListingsOwner = useMyListingsStore(s => s.ownerSessionKey);
+  const myMesses = useMyMessesStore(s => s.messes);
+  const myMessesOwner = useMyMessesStore(s => s.ownerSessionKey);
 
   const [refreshing, setRefreshing] = useState(false);
   const [otp, setOtp] = useState('');
@@ -50,11 +66,8 @@ export const ProfileScreen: React.FC = () => {
   const [otpLoading, setOtpLoading] = useState(false);
   const [otpCooldown, setOtpCooldown] = useState(0);
 
+  const [logoutModalVisible, setLogoutModalVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
-  const [deleteReason, setDeleteReason] = useState('');
-  const [deleteError, setDeleteError] = useState('');
-  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -79,7 +92,7 @@ export const ProfileScreen: React.FC = () => {
       return () => {
         active = false;
       };
-    }, [isAuthenticated, refreshMe]),
+    }, [isAuthenticated, refreshMe])
   );
 
   const handleVerifyOtp = async () => {
@@ -111,7 +124,7 @@ export const ProfileScreen: React.FC = () => {
         if (err.errorCode === 'RATE_LIMITED') {
           setOtpCooldown(RATE_LIMIT_COOLDOWN_SECONDS);
           setOtpError(
-            err.message || 'Too many failed verification attempts. Please try again later.',
+            err.message || 'Too many failed verification attempts. Please try again later.'
           );
         } else if (err.errorCode === 'INTERNAL_ERROR') {
           setOtpError('Could not verify OTP right now. Please try again.');
@@ -126,66 +139,30 @@ export const ProfileScreen: React.FC = () => {
     }
   };
 
-  const handleLogout = async () => {
+  const handleConfirmLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
     try {
       await logout();
+      setLogoutModalVisible(false);
       router.replace('/login');
     } finally {
       setLoggingOut(false);
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (deleting) return;
-    setDeleteError('');
-    setDeleting(true);
+  const handleShare = async () => {
     try {
-      const ok = await deleteAccount(deleteReason.trim() || undefined);
-      if (ok) {
-        setDeleteModalVisible(false);
-        router.replace('/welcome');
-      } else {
-        setDeleteError('Could not complete account deletion. Please try again.');
-      }
-    } catch (err) {
-      if (isGraphQLApiError(err)) {
-        if (err.errorCode === 'INTERNAL_ERROR') {
-          setDeleteError('Something went wrong on our end. Please try again.');
-        } else {
-          setDeleteError(err.message || 'Unable to delete account right now.');
-        }
-      } else {
-        setDeleteError('Unable to delete account right now. Please try again.');
-      }
-    } finally {
-      setDeleting(false);
+      await Share.share({
+        message: 'Find rooms, flats, PGs, and mess services on RoomMitra.',
+      });
+    } catch {
+      // User dismissed share sheet.
     }
   };
 
   if (!isAuthenticated || !user) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
-        <View style={styles.guestWrap}>
-          <Text style={styles.screenTitle}>Profile</Text>
-          <View style={styles.card}>
-            <Text style={styles.guestTitle}>Sign in required</Text>
-            <Text style={styles.guestBody}>
-              Log in or create an account to manage your profile, visits, and listings.
-            </Text>
-            <View style={styles.guestActions}>
-              <AuthButton label="Log in" onPress={() => router.replace('/login')} />
-              <AuthButton
-                label="Create an account"
-                variant="secondary"
-                onPress={() => router.replace('/register')}
-              />
-            </View>
-          </View>
-        </View>
-      </SafeAreaView>
-    );
+    return <GuestProfileView />;
   }
 
   const initials = user.name
@@ -195,6 +172,17 @@ export const ProfileScreen: React.FC = () => {
     .map(part => part[0]?.toUpperCase() ?? '')
     .join('');
 
+  const savedDisplayCount = String(Math.max(totalSavedCount, savedIds.length));
+  const hasListingsData =
+    (Boolean(user.id) && myListingsOwner === user.id) ||
+    (Boolean(user.id) && myMessesOwner === user.id);
+  const listingsDisplayCount = hasListingsData
+    ? String(
+        (myListingsOwner === user.id ? myListings.length : 0) +
+          (myMessesOwner === user.id ? myMesses.length : 0)
+      )
+    : '—';
+
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView
@@ -202,86 +190,76 @@ export const ProfileScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        {/* A. Header */}
         <View style={styles.headerRow}>
-          <Text style={styles.screenTitle}>Profile</Text>
+          <Text style={styles.screenTitle}>My Profile</Text>
           <View style={styles.headerRight}>
             {refreshing ? <ActivityIndicator size="small" color={gray[700]} /> : null}
-            <Pressable style={styles.editPill} onPress={() => router.push('/edit-profile')}>
-              <Pencil size={14} color={gray[900]} />
-              <Text style={styles.editPillText}>Edit</Text>
+            <Pressable
+              style={[styles.settingsBtn]}
+              onPress={() => router.push('/settings')}
+              accessibilityRole="button"
+              accessibilityLabel="Settings"
+            >
+              <View>
+                <Settings size={18} color={gray[900]} />
+              </View>
             </Pressable>
           </View>
         </View>
 
-        <Pressable style={styles.card} onPress={() => router.push('/my-visits')} accessibilityRole="button">
-          <Text style={styles.sectionTitle}>Scheduled Visits</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.card]}
-          onPress={() => router.push('/notification-preferences')}
-          accessibilityRole="button"
-          accessibilityLabel="Notification Preferences"
-        >
-          <View style={styles.navRow}>
-            <View style={styles.navRowLeft}>
-              <Bell size={16} color={gray[900]} />
-              <Text style={styles.sectionTitle}>Notification Preferences</Text>
-            </View>
-            <ChevronRight size={16} color={gray[500]} />
-          </View>
-        </Pressable>
+        {/* B. User Identity Card */}
         <View style={styles.card}>
           <View style={styles.profileTop}>
             <PublicImage
               uri={user.profilePictureUrl}
-              width={58}
-              height={58}
-              borderRadius={29}
+              width={64}
+              height={64}
+              borderRadius={32}
               variant="avatar"
               fallbackText={initials || 'U'}
               accessibilityLabel={`${user.name} avatar`}
             />
             <View style={styles.profileMeta}>
-              <Text style={styles.userName}>{user.name}</Text>
-              <Text style={styles.userEmail}>{user.email}</Text>
+              <Text style={styles.userName} numberOfLines={1}>
+                {user.name}
+              </Text>
+              <Text style={styles.userEmail} numberOfLines={1}>
+                {user.email}
+              </Text>
+              <View style={styles.badgeRow}>
+                {user.phone ? (
+                  <View style={styles.phoneChip}>
+                    <Phone size={11} color={gray[700]} />
+                    <Text style={styles.phoneChipText}>{user.phone}</Text>
+                  </View>
+                ) : null}
+                {user.phoneVerified ? (
+                  <View style={styles.verifiedBadge}>
+                    <CheckCircle2 size={12} color="#15803D" />
+                    <Text style={styles.verifiedText}>Verified</Text>
+                  </View>
+                ) : (
+                  <View style={styles.unverifiedBadge}>
+                    <ShieldAlert size={12} color="#B45309" />
+                    <Text style={styles.unverifiedText}>Unverified</Text>
+                  </View>
+                )}
+              </View>
             </View>
           </View>
 
-          <View style={styles.divider} />
-
-          <Pressable style={styles.detailRow} onPress={() => setCityModalVisible(true)}>
-            <View style={styles.detailLabelRow}>
-              <MapPin size={15} color={gray[600]} />
-              <Text style={styles.detailLabel}>Discovery City</Text>
-            </View>
-            <Text style={styles.detailValue}>{discoveryCity || 'Satara'}</Text>
-          </Pressable>
-
-          <View style={styles.detailRow}>
-            <View style={styles.detailLabelRow}>
-              <Phone size={15} color={gray[600]} />
-              <Text style={styles.detailLabel}>Phone</Text>
-            </View>
-            <View style={styles.phoneRight}>
-              <Text style={styles.detailValue}>{user.phone || 'Not set'}</Text>
-              {user.phoneVerified ? (
-                <View style={styles.verifiedBadge}>
-                  <CheckCircle2 size={13} color="#15803D" />
-                  <Text style={styles.verifiedText}>Verified</Text>
-                </View>
-              ) : (
-                <View style={styles.unverifiedBadge}>
-                  <ShieldAlert size={13} color="#B45309" />
-                  <Text style={styles.unverifiedText}>Unverified</Text>
-                </View>
-              )}
-            </View>
-          </View>
+          <AuthButton
+            label="Edit Profile"
+            variant="outline"
+            onPress={() => router.push('/edit-profile')}
+          />
         </View>
 
-        {!user.phoneVerified ? (
+        {/* Phone Verification Inline Card (Preserved when phone is unverified) */}
+        {!user.phoneVerified && user.phone ? (
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Verify phone number</Text>
+            <Text style={styles.sectionTitle}>Verify your phone number</Text>
             <Text style={styles.sectionNote}>
               Enter the 6-digit SMS verification code sent to {user.phone}.
             </Text>
@@ -296,10 +274,7 @@ export const ProfileScreen: React.FC = () => {
                 style={styles.otpInput}
               />
               <Pressable
-                style={[
-                  styles.otpBtn,
-                  (otpLoading || otpCooldown > 0) && styles.disabledBtn,
-                ]}
+                style={[styles.otpBtn, (otpLoading || otpCooldown > 0) && styles.disabledBtn]}
                 disabled={otpLoading || otpCooldown > 0}
                 onPress={handleVerifyOtp}
               >
@@ -313,102 +288,158 @@ export const ProfileScreen: React.FC = () => {
           </View>
         ) : null}
 
-        <View style={styles.actionsCard}>
+        {/* C. Quick-Access Statistics */}
+        <ProfileQuickStats
+          items={[
+            {
+              key: 'saved',
+              value: savedDisplayCount,
+              label: 'Saved',
+              onPress: () => router.push('/wishlist'),
+            },
+            {
+              key: 'listings',
+              value: listingsDisplayCount,
+              label: 'Listings',
+              onPress: () => router.push('/list'),
+            },
+            {
+              key: 'recent',
+              value: '—',
+              label: 'Recent',
+              onPress: () => router.push('/recently-viewed'),
+            },
+          ]}
+        />
+
+        {/* D. Listing Management Card */}
+        <View style={styles.card}>
+          <Text style={styles.manageTitle}>Manage your listings</Text>
+          <Text style={styles.manageBody}>
+            View and update your published room and mess posts.
+          </Text>
+          <AuthButton label="Manage My Listings" onPress={() => router.push('/list')} />
+        </View>
+
+        {/* E. Your Account */}
+        <ProfileMenuSection
+          title="YOUR ACCOUNT"
+          items={[
+            {
+              key: 'saved',
+              label: 'Saved Listings',
+              subtitle: 'Rooms and mess',
+              icon: <Heart size={17} color={gray[800]} />,
+              onPress: () => router.push('/wishlist'),
+            },
+            {
+              key: 'recent',
+              label: 'Recently Viewed',
+              icon: <Clock size={17} color={gray[800]} />,
+              onPress: () => router.push('/recently-viewed'),
+            },
+            {
+              key: 'enquiries',
+              label: 'My Enquiries',
+              subtitle: 'Inbox chats and visit requests',
+              icon: <MessageSquare size={17} color={gray[800]} />,
+              onPress: () => router.push('/inbox'),
+            },
+            {
+              key: 'visits',
+              label: 'Scheduled Visits',
+              icon: <Calendar size={17} color={gray[800]} />,
+              onPress: () => router.push('/my-visits'),
+            },
+            {
+              key: 'notifications',
+              label: 'Notifications',
+              icon: <Bell size={17} color={gray[800]} />,
+              onPress: () => router.push('/notifications'),
+            },
+          ]}
+        />
+
+        {/* F. Preferences & Support */}
+        <ProfileMenuSection
+          title="PREFERENCES & SUPPORT"
+          items={[
+            {
+              key: 'preferences',
+              label: 'Preferences',
+              icon: <SlidersHorizontal size={17} color={gray[800]} />,
+              onPress: () => router.push('/settings'),
+            },
+            {
+              key: 'privacy',
+              label: 'Privacy & Security',
+              icon: <Shield size={17} color={gray[800]} />,
+              onPress: () => router.push('/privacy-security'),
+            },
+            {
+              key: 'help',
+              label: 'Help & Support',
+              icon: <HelpCircle size={17} color={gray[800]} />,
+              onPress: () => router.push('/help-support'),
+            },
+            {
+              key: 'share',
+              label: 'Share RoomMitra',
+              icon: <Share2 size={17} color={gray[800]} />,
+              onPress: () => void handleShare(),
+            },
+            {
+              key: 'about',
+              label: 'About RoomMitra',
+              icon: <Info size={17} color={gray[800]} />,
+              onPress: () => router.push('/about'),
+            },
+          ]}
+        />
+
+        {/* G. Logout */}
+        <View style={styles.card}>
           <AuthButton
-            label="Edit profile"
-            variant="secondary"
-            onPress={() => router.push('/edit-profile')}
-          />
-          <AuthButton
-            label={loggingOut ? 'Logging out...' : 'Log out'}
+            label={loggingOut ? 'Logging out...' : 'Log Out'}
             variant="outline"
             disabled={loggingOut}
-            onPress={handleLogout}
+            onPress={() => setLogoutModalVisible(true)}
             leftAccessory={<LogOut size={17} color={gray[900]} />}
           />
-          <Pressable
-            style={styles.deleteBtn}
-            onPress={() => {
-              setDeleteReason('');
-              setDeleteError('');
-              setDeleteModalVisible(true);
-            }}
-          >
-            <Trash2 size={16} color="#B91C1C" />
-            <Text style={styles.deleteBtnText}>Delete account</Text>
-          </Pressable>
         </View>
+
+        <Text style={styles.footerTag}>RoomMitra · Made for better living</Text>
       </ScrollView>
 
-      <Modal
-        visible={deleteModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!deleting) setDeleteModalVisible(false);
-        }}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Delete your account?</Text>
-            <Text style={styles.modalBody}>
-              Your account will be scheduled for deletion and future logins will be blocked. You
-              can optionally share a reason below.
-            </Text>
-            <TextInput
-              value={deleteReason}
-              onChangeText={setDeleteReason}
-              placeholder="Reason for leaving (optional)"
-              placeholderTextColor={gray[500]}
-              style={styles.reasonInput}
-              multiline
-              maxLength={240}
-            />
-            {deleteError ? <Text style={styles.errorText}>{deleteError}</Text> : null}
-            <View style={styles.modalActions}>
-              <Pressable
-                style={[styles.modalCancelBtn, deleting && styles.disabledBtn]}
-                disabled={deleting}
-                onPress={() => setDeleteModalVisible(false)}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.modalConfirmBtn, deleting && styles.disabledBtn]}
-                disabled={deleting}
-                onPress={handleDeleteAccount}
-              >
-                <Text style={styles.modalConfirmText}>
-                  {deleting ? 'Deleting...' : 'Delete'}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <ConfirmationModal
+        visible={logoutModalVisible}
+        title="Sign out of RoomMitra?"
+        body="You will need to log in again to view your saved listings, visits, and messages."
+        confirmLabel={loggingOut ? 'Logging out...' : 'Log Out'}
+        loading={loggingOut}
+        onConfirm={() => void handleConfirmLogout()}
+        onCancel={() => setLogoutModalVisible(false)}
+      />
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: gray[50] },
-  guestWrap: { flex: 1, padding: 20, gap: 16 },
-  scrollContent: { padding: 20, paddingBottom: 120, gap: 16 },
+  scrollContent: { padding: 18, paddingBottom: 120, gap: 14 },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  screenTitle: { fontSize: 24, fontWeight: '800', color: gray[900], letterSpacing: -0.5 },
-  editPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
+  screenTitle: { fontSize: 25, fontWeight: '800', color: gray[900], letterSpacing: -0.5 },
+  settingsBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: gray[300],
+    borderColor: gray[200],
     backgroundColor: gray.white,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  editPillText: { fontSize: 12.5, fontWeight: '700', color: gray[900] },
   card: {
     backgroundColor: gray.white,
     borderRadius: 18,
@@ -417,38 +448,29 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 12,
   },
-  guestTitle: { fontSize: 17, fontWeight: '700', color: gray[900] },
-  guestBody: { fontSize: 13.5, lineHeight: 20, color: gray[600] },
-  guestActions: { gap: 10, marginTop: 4 },
   profileTop: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   profileMeta: { flex: 1, gap: 3 },
   userName: { fontSize: 18, fontWeight: '800', color: gray[900] },
   userEmail: { fontSize: 13, color: gray[600] },
-  roleBadge: {
-    alignSelf: 'flex-start',
-    marginTop: 4,
-    paddingHorizontal: 10,
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 },
+  phoneChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 999,
+    borderRadius: 6,
     backgroundColor: gray[100],
-    borderWidth: 1,
-    borderColor: gray[200],
   },
-  roleBadgeText: { fontSize: 11, fontWeight: '700', color: gray[800] },
-  divider: { height: 1, backgroundColor: gray[200] },
-  detailRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  detailLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  detailLabel: { fontSize: 13, color: gray[600], fontWeight: '500' },
-  detailValue: { fontSize: 13.5, color: gray[900], fontWeight: '600' },
-  phoneRight: { alignItems: 'flex-end', gap: 4 },
+  phoneChipText: { fontSize: 11.5, fontWeight: '600', color: gray[700] },
   verifiedBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: '#DCFCE7',
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#ECFDF5',
   },
   verifiedText: { fontSize: 11, fontWeight: '700', color: '#15803D' },
   unverifiedBadge: {
@@ -456,109 +478,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
+    paddingVertical: 3,
+    borderRadius: 6,
     backgroundColor: '#FEF3C7',
   },
   unverifiedText: { fontSize: 11, fontWeight: '700', color: '#B45309' },
+  manageTitle: { fontSize: 17, fontWeight: '700', color: gray[900] },
+  manageBody: { fontSize: 13, lineHeight: 19, color: gray[600] },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: gray[900] },
-  navRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  navRowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   sectionNote: { fontSize: 12.5, lineHeight: 18, color: gray[600] },
-  otpRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  otpRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   otpInput: {
     flex: 1,
-    height: 46,
+    height: 44,
     borderRadius: 12,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: gray[300],
     backgroundColor: gray[50],
     paddingHorizontal: 14,
     fontSize: 15,
-    color: gray[900],
+    fontWeight: '700',
     letterSpacing: 3,
+    color: gray[900],
   },
   otpBtn: {
-    height: 46,
+    height: 44,
     paddingHorizontal: 18,
-    borderRadius: 12,
+    borderRadius: 999,
     backgroundColor: gray[900],
     alignItems: 'center',
     justifyContent: 'center',
   },
   otpBtnText: { color: gray.white, fontSize: 13.5, fontWeight: '700' },
-  disabledBtn: { opacity: 0.55 },
-  errorText: { fontSize: 12, color: '#B91C1C' },
-  successText: { fontSize: 12, color: '#15803D', fontWeight: '600' },
-  actionsCard: { gap: 10 },
-  deleteBtn: {
-    minHeight: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    backgroundColor: '#FEF2F2',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+  disabledBtn: { opacity: 0.5 },
+  errorText: { fontSize: 12.5, fontWeight: '600', color: '#B91C1C' },
+  successText: { fontSize: 12.5, fontWeight: '600', color: '#15803D' },
+  footerTag: {
+    textAlign: 'center',
+    fontSize: 12,
+    color: gray[500],
     marginTop: 4,
   },
-  deleteBtnText: { color: '#B91C1C', fontSize: 14, fontWeight: '700' },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(24,24,27,0.52)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    width: '100%',
-    backgroundColor: gray.white,
-    borderRadius: 20,
-    padding: 20,
-    gap: 12,
-  },
-  modalTitle: { fontSize: 18, fontWeight: '800', color: gray[900] },
-  modalBody: { fontSize: 13.5, lineHeight: 20, color: gray[600] },
-  reasonInput: {
-    minHeight: 76,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: gray[300],
-    backgroundColor: gray[50],
-    padding: 12,
-    fontSize: 13.5,
-    color: gray[900],
-    textAlignVertical: 'top',
-  },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  modalCancelBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: gray[300],
-    backgroundColor: gray.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelText: { fontSize: 14, fontWeight: '700', color: gray[900] },
-  modalConfirmBtn: {
-    flex: 1,
-    height: 46,
-    borderRadius: 12,
-    backgroundColor: '#B91C1C',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalConfirmText: { fontSize: 14, fontWeight: '700', color: gray.white },
 });

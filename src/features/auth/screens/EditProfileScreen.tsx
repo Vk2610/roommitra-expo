@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { ArrowLeft, Camera, CheckCircle2, RefreshCw, User } from 'lucide-react-native';
+import { ArrowLeft, Camera, CheckCircle2, Mail, Phone, RefreshCw, User } from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
 import { AuthInput } from '../components/AuthInput';
+import { ConfirmationModal } from '../components/profile/ConfirmationModal';
 import type { UpdateProfileInput } from '../types';
 import { validateName } from '../validation';
 import { PhotoSourceSelector } from '@/src/components/media/PhotoSourceSelector';
@@ -33,6 +34,7 @@ export const EditProfileScreen: React.FC = () => {
 
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [discardModalVisible, setDiscardModalVisible] = useState(false);
 
   const photoSeqRef = useRef(0);
   const dirtyRef = useRef(false);
@@ -209,10 +211,18 @@ export const EditProfileScreen: React.FC = () => {
 
   const avatarUri = localPreviewUri || pendingUploadedUrl || user?.profilePictureUrl;
 
+  const handleBackPress = () => {
+    if (dirtyRef.current && user && name.trim() !== user.name) {
+      setDiscardModalVisible(true);
+      return;
+    }
+    router.back();
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.topBar}>
-        <Pressable style={styles.backBtn} onPress={() => router.back()} accessibilityLabel="Go back">
+        <Pressable style={styles.backBtn} onPress={handleBackPress} accessibilityLabel="Go back">
           <ArrowLeft size={20} color={gray[900]} />
         </Pressable>
         <Text style={styles.title}>Edit Profile</Text>
@@ -310,6 +320,26 @@ export const EditProfileScreen: React.FC = () => {
           />
         </View>
 
+        <View style={styles.readOnlyCard}>
+          <View style={styles.readOnlyRow}>
+            <Mail size={15} color={gray[500]} />
+            <View style={styles.readOnlyCol}>
+              <Text style={styles.readOnlyLabel}>Registered Email</Text>
+              <Text style={styles.readOnlyValue}>{user?.email || '—'}</Text>
+            </View>
+          </View>
+          <View style={styles.readOnlyDivider} />
+          <View style={styles.readOnlyRow}>
+            <Phone size={15} color={gray[500]} />
+            <View style={styles.readOnlyCol}>
+              <Text style={styles.readOnlyLabel}>Mobile Number</Text>
+              <Text style={styles.readOnlyValue}>
+                {user?.phone ? `${user.phone} (${user.phoneVerified ? 'Verified' : 'Unverified'})` : 'Not set'}
+              </Text>
+            </View>
+          </View>
+        </View>
+
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <View style={styles.saveWrap}>
@@ -328,6 +358,18 @@ export const EditProfileScreen: React.FC = () => {
         onSelectCamera={() => void handlePickFromCamera()}
         onSelectGallery={() => void handlePickFromGallery()}
         onClose={() => setSourceModalVisible(false)}
+      />
+
+      <ConfirmationModal
+        visible={discardModalVisible}
+        title="Discard unsaved changes?"
+        body="You have unsaved edits to your profile name. Discard them and go back?"
+        confirmLabel="Discard"
+        onConfirm={() => {
+          setDiscardModalVisible(false);
+          router.back();
+        }}
+        onCancel={() => setDiscardModalVisible(false)}
       />
     </SafeAreaView>
   );
@@ -430,6 +472,24 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.55 },
   fieldGroup: { gap: 6 },
   label: { fontSize: 12.5, fontWeight: '700', color: gray[700] },
+  readOnlyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray[50],
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  readOnlyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
+  },
+  readOnlyCol: { flex: 1, gap: 2 },
+  readOnlyLabel: { fontSize: 11, fontWeight: '600', color: gray[500] },
+  readOnlyValue: { fontSize: 13.5, fontWeight: '600', color: gray[800] },
+  readOnlyDivider: { height: 1, backgroundColor: gray[200], marginVertical: 4 },
   error: { fontSize: 12, fontWeight: '600', color: gray[900] },
   saveWrap: { marginTop: 8 },
 });
