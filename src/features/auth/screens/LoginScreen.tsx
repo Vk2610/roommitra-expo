@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Lock, Mail } from 'lucide-react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
 import { AuthHeader } from '../components/AuthHeader';
@@ -16,12 +16,31 @@ import { gray } from '@/src/theme/colors';
 const RATE_LIMIT_COOLDOWN_SECONDS = 30;
 
 export const LoginScreen: React.FC = () => {
+  const params = useLocalSearchParams<{ email?: string; resetSuccess?: string }>();
   const applyAuthPayload = useAuthStore(state => state.applyAuthPayload);
-  const [email, setEmail] = useState('');
+  const sessionNotice = useAuthStore(state => state.sessionNotice);
+  const setSessionNotice = useAuthStore(state => state.setSessionNotice);
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [password, setPassword] = useState('');
+  const [notice, setNotice] = useState(
+    params.resetSuccess === '1'
+      ? 'Password updated. Please log in with your new password.'
+      : '',
+  );
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+  useEffect(() => {
+    if (typeof params.email === 'string' && params.email.trim()) {
+      setEmail(params.email);
+    }
+    if (params.resetSuccess === '1') {
+      setPassword('');
+      setError('');
+      setNotice('Password updated. Please log in with your new password.');
+    }
+  }, [params.email, params.resetSuccess]);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -53,6 +72,8 @@ export const LoginScreen: React.FC = () => {
     }
 
     setError('');
+    setNotice('');
+    setSessionNotice(null);
     setLoading(true);
     try {
       const payload = await authApi.login(normalizedEmail, password);
@@ -125,7 +146,29 @@ export const LoginScreen: React.FC = () => {
             returnKeyType="done"
             onSubmitEditing={submit}
           />
+          <View style={styles.forgotRow}>
+            <Pressable
+              onPress={() =>
+                router.push({
+                  pathname: '/forgot-password',
+                  params: email.trim() ? { email: normalizeEmail(email) } : {},
+                })
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Forgot password"
+            >
+              <View>
+                <Text style={styles.forgotLink}>Forgot password?</Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
+
+        {notice || sessionNotice ? (
+          <View style={styles.noticeBanner}>
+            <Text style={styles.noticeText}>{notice || sessionNotice}</Text>
+          </View>
+        ) : null}
 
         {error ? (
           <View style={styles.errorBanner}>
@@ -180,6 +223,29 @@ const styles = StyleSheet.create({
   cooldownText: {
     color: gray[600],
     fontSize: 11.5,
+  },
+  forgotRow: {
+    alignItems: 'flex-end',
+    marginTop: -4,
+  },
+  forgotLink: {
+    color: gray[700],
+    fontSize: 12.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  noticeBanner: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: gray[300],
+    backgroundColor: gray[50],
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  noticeText: {
+    color: gray[900],
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   submitWrap: {
     marginTop: 4,

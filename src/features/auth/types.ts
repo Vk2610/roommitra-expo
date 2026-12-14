@@ -1,5 +1,3 @@
-export type SignupRole = 'TENANT' | 'OWNER' | 'MESS_PROVIDER';
-
 export type GraphQLErrorCode =
   | 'UNAUTHENTICATED'
   | 'VALIDATION_ERROR'
@@ -18,10 +16,8 @@ export interface UserProfile {
   id: string;
   name: string;
   email: string;
-  phone: string;
+  phone: string | null;
   profilePictureUrl: string | null;
-  role: SignupRole;
-  preferredCity: string | null;
   phoneVerified: boolean;
   createdAt: string;
 }
@@ -37,13 +33,10 @@ export interface RegisterInput {
   email: string;
   phone: string;
   password: string;
-  role: SignupRole;
-  preferredCity?: string;
   profilePictureUrl?: string;
 }
 
 export interface UpdateProfileInput {
   name?: string;
-  preferredCity?: string;
   profilePictureUrl?: string;
 }

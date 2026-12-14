@@ -12,7 +12,7 @@ import {
 import { gray } from '../../theme/colors';
 import { brand } from '../../theme/brandVariables';
 import { useCityStore } from '../../store/cityStore';
-import { validatePreferredCity } from '../../features/auth/validation';
+import { validateCityName } from '../../features/auth/validation';
 import { PinIcon, SearchIcon } from '../common/Icons';
 
 export const CityPickerModal: React.FC = () => {
@@ -54,7 +54,7 @@ export const CityPickerModal: React.FC = () => {
 
   const handleCustomSelect = () => {
     if (!trimmedQuery) return;
-    const validationError = validatePreferredCity(trimmedQuery);
+    const validationError = validateCityName(trimmedQuery);
     if (validationError) {
       setInputError(validationError);
       return;

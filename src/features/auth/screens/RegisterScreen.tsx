@@ -20,14 +20,12 @@ import {
 } from '../validation';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
-import { useCityStore } from '@/src/store/cityStore';
 import { gray } from '@/src/theme/colors';
 
 const RATE_LIMIT_COOLDOWN_SECONDS = 30;
 
 export const RegisterScreen: React.FC = () => {
   const applyAuthPayload = useAuthStore(state => state.applyAuthPayload);
-  const setCityModalVisible = useCityStore(state => state.setCityModalVisible);
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -75,7 +73,6 @@ export const RegisterScreen: React.FC = () => {
         email: normalizedEmail,
         phone: normalizedPhone,
         password,
-        role: 'TENANT',
       });
 
       const needsVerification = !payload.user.phoneVerified;
@@ -87,9 +84,6 @@ export const RegisterScreen: React.FC = () => {
       }
 
       router.replace('/');
-      if (!payload.user.preferredCity) {
-        setCityModalVisible(true);
-      }
     } catch (err) {
       if (isGraphQLApiError(err)) {
         switch (err.errorCode) {

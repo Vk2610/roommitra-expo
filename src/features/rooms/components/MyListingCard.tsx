@@ -1,8 +1,9 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { CheckSquare, MapPin, Pencil, Users } from 'lucide-react-native';
+import { Camera, CheckSquare, MapPin, Pencil, Star, Users } from 'lucide-react-native';
+import { VerifiedIcon } from '@/src/components/common/Icons';
 import { PublicImage } from '@/src/components/media/PublicImage';
-import { formatINR } from '@/src/lib/currency';
+import { formatINR, formatVacancy } from '@/src/lib/currency';
 import { gray } from '@/src/theme/colors';
 import type { ApiRoom } from '../roomApi';
 
@@ -22,6 +23,12 @@ const ROOM_TYPE_LABELS: Record<string, string> = {
   DOUBLE_SHARING: 'Double Sharing',
   TRIPLE_SHARING: 'Triple Sharing',
   HOSTEL_BED: 'Hostel Bed',
+};
+
+const FURNISHING_LABELS: Record<string, string> = {
+  FULLY_FURNISHED: 'Fully Furnished',
+  SEMI_FURNISHED: 'Semi-Furnished',
+  UNFURNISHED: 'Unfurnished',
 };
 
 function getStatusMeta(status: string): {
@@ -70,102 +77,147 @@ export const MyListingCard: React.FC<Props> = ({
   const categoryLabel = CATEGORY_LABELS[listing.category] ?? listing.category;
   const roomTypeLabel =
     ROOM_TYPE_LABELS[listing.roomType] ?? listing.roomType.replaceAll('_', ' ');
+  const furnishingLabel =
+    FURNISHING_LABELS[listing.furnishing] ?? listing.furnishing.replaceAll('_', ' ');
+  const roleTag = listing.postedByRole === 'OWNER' ? 'Tagged as Owner' : 'Tagged as Tenant';
   const showTotalRent =
     listing.pricingMode === 'TOTAL_UNIT' || listing.totalMonthlyRent !== listing.perHeadRent;
 
   return (
     <View style={styles.card}>
-      <View style={styles.topRow}>
+      {/* Prototype-aligned 16:10 Hero Cover */}
+      <View style={styles.heroWrap}>
         <PublicImage
           uri={coverPhoto}
-          width={82}
-          height={82}
-          borderRadius={14}
-          fallbackText="Photo"
+          width="100%"
+          height="100%"
+          borderRadius={0}
+          fallbackText="Room Photo"
           accessibilityLabel={listing.title}
         />
 
-        <View style={styles.infoCol}>
-          <View style={styles.titleRow}>
+        <View style={styles.topTagsRow}>
+          <View style={styles.leftTags}>
+            <View style={styles.roleTagPill}>
+              <Text style={styles.roleTagText}>{roleTag}</Text>
+            </View>
+            <View style={styles.whitePill}>
+              <Text style={styles.whitePillText}>{roomTypeLabel}</Text>
+            </View>
+            <View style={styles.darkPill}>
+              <Text style={styles.darkPillText}>{formatVacancy(listing.availableOccupancy)}</Text>
+            </View>
+          </View>
+
+          <View style={[styles.statusBadge, statusMeta.pillStyle]}>
+            <Text style={[styles.statusText, statusMeta.textStyle]}>{statusMeta.label}</Text>
+          </View>
+        </View>
+
+        <View style={styles.bottomTagsRow}>
+          <View style={styles.bottomLeftTags}>
+            {listing.verified ? (
+              <View style={styles.whitePill}>
+                <VerifiedIcon size={11} color={gray[900]} />
+                <Text style={styles.whitePillText}>Verified</Text>
+              </View>
+            ) : null}
+            <View style={styles.whitePill}>
+              <Star size={10} color={gray[900]} fill={gray[900]} />
+              <Text style={styles.whitePillText}>
+                {listing.avgRating} ({listing.reviewCount})
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.photoCountPill}>
+            <Camera size={11} color={gray.white} />
+            <Text style={styles.photoCountText}>
+              {listing.photos.length} {listing.photos.length === 1 ? 'Photo' : 'Photos'}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Card Body */}
+      <View style={styles.body}>
+        <View style={styles.titlePriceRow}>
+          <View style={styles.titleCol}>
             <Text style={styles.title} numberOfLines={1}>
               {listing.title}
             </Text>
-            <View style={[styles.statusBadge, statusMeta.pillStyle]}>
-              <Text style={[styles.statusText, statusMeta.textStyle]}>{statusMeta.label}</Text>
+            <View style={styles.metaRow}>
+              <MapPin size={12} color={gray[500]} />
+              <Text style={styles.metaText} numberOfLines={1}>
+                {listing.locality}, {listing.city}
+              </Text>
             </View>
           </View>
 
-          <View style={styles.metaRow}>
-            <MapPin size={12} color={gray[500]} />
-            <Text style={styles.metaText} numberOfLines={1}>
-              {listing.locality}, {listing.city}
+          <View style={styles.priceCol}>
+            <Text style={styles.perHeadRent}>
+              {formatINR(listing.perHeadRent)}
+              <Text style={styles.rentUnit}>/mo</Text>
+            </Text>
+            {showTotalRent ? (
+              <Text style={styles.totalRent}>Total {formatINR(listing.totalMonthlyRent)}/mo</Text>
+            ) : (
+              <Text style={styles.totalRent}>per head</Text>
+            )}
+          </View>
+        </View>
+
+        <View style={styles.specBar}>
+          <View style={styles.occupancyLeft}>
+            <Users size={13} color={gray[700]} />
+            <Text style={styles.occupancyText}>
+              {listing.availableOccupancy} / {listing.maxOccupancy} spots · {categoryLabel} · {furnishingLabel}
             </Text>
           </View>
-
-          <Text style={styles.categoryText}>
-            {categoryLabel} · {roomTypeLabel}
-          </Text>
-
-          <View style={styles.metricsRow}>
-            <View style={styles.rentGroup}>
-              <Text style={styles.perHeadRent}>{formatINR(listing.perHeadRent)}/mo</Text>
-              <Text style={styles.rentSub}>per head</Text>
-            </View>
-            {showTotalRent ? (
-              <Text style={styles.totalRent}>
-                Total {formatINR(listing.totalMonthlyRent)}/mo
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.occupancyRow}>
-        <View style={styles.occupancyLeft}>
-          <Users size={14} color={gray[700]} />
-          <Text style={styles.occupancyText}>
-            {listing.availableOccupancy} / {listing.maxOccupancy} spots available
+          <Text style={styles.pricingTag}>
+            {listing.pricingMode === 'TOTAL_UNIT' ? 'Total Unit' : 'Per Head'}
           </Text>
         </View>
-        <Text style={styles.pricingTag}>
-          {listing.pricingMode === 'TOTAL_UNIT' ? 'Total Unit' : 'Per Head'}
-        </Text>
-      </View>
 
-      <View style={styles.divider} />
-
-      <View style={styles.actionsRow}>
-        <Pressable
-          style={styles.actionBtn}
-          onPress={() => onEditListing(listing.id)}
-          accessibilityRole="button"
-          accessibilityLabel={`Edit ${listing.title}`}
-        >
-          <Pencil size={13} color={gray[900]} />
-          <Text style={styles.actionText}>Edit Listing</Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.actionBtn}
-          onPress={() => onManageOccupancy(listing)}
-          accessibilityRole="button"
-          accessibilityLabel={`Manage occupancy for ${listing.title}`}
-        >
-          <Users size={13} color={gray[900]} />
-          <Text style={styles.actionText}>Manage Occupancy</Text>
-        </Pressable>
-
-        {listing.status === 'AVAILABLE' ? (
+        <View style={styles.actionsRow}>
           <Pressable
-            style={[styles.actionBtn, styles.bookedActionBtn]}
-            onPress={() => onRequestMarkBooked(listing)}
+            style={[styles.actionBtn]}
+            onPress={() => onEditListing(listing.id)}
             accessibilityRole="button"
-            accessibilityLabel={`Mark ${listing.title} as booked`}
+            accessibilityLabel={`Edit ${listing.title}`}
           >
-            <CheckSquare size={13} color={gray.white} />
-            <Text style={styles.bookedActionText}>Mark as Booked</Text>
+            <View style={styles.actionBtnInner}>
+              <Pencil size={13} color={gray[900]} />
+              <Text style={styles.actionText}>Edit Listing</Text>
+            </View>
           </Pressable>
-        ) : null}
+
+          <Pressable
+            style={[styles.actionBtn]}
+            onPress={() => onManageOccupancy(listing)}
+            accessibilityRole="button"
+            accessibilityLabel={`Manage occupancy for ${listing.title}`}
+          >
+            <View style={styles.actionBtnInner}>
+              <Users size={13} color={gray[900]} />
+              <Text style={styles.actionText}>Manage Occupancy</Text>
+            </View>
+          </Pressable>
+
+          {listing.status === 'AVAILABLE' ? (
+            <Pressable
+              style={[styles.actionBtn, styles.bookedActionBtn]}
+              onPress={() => onRequestMarkBooked(listing)}
+              accessibilityRole="button"
+              accessibilityLabel={`Mark ${listing.title} as booked`}
+            >
+              <View style={styles.actionBtnInner}>
+                <CheckSquare size={13} color={gray.white} />
+                <Text style={styles.bookedActionText}>Mark as Booked</Text>
+              </View>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -173,37 +225,78 @@ export const MyListingCard: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: gray[200],
     backgroundColor: gray.white,
-    padding: 14,
-    gap: 12,
+    overflow: 'hidden',
   },
-  topRow: {
+  heroWrap: {
+    width: '100%',
+    aspectRatio: 16 / 10,
+    backgroundColor: gray[200],
+    borderBottomWidth: 1,
+    borderBottomColor: gray[200],
+    position: 'relative',
+  },
+  topTagsRow: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
     flexDirection: 'row',
-    gap: 12,
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 6,
   },
-  infoCol: {
+  leftTags: {
     flex: 1,
-    gap: 4,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
-  titleRow: {
+  roleTagPill: {
+    borderRadius: 999,
+    backgroundColor: gray[900],
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  roleTagText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: gray.white,
+  },
+  whitePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderWidth: 1,
+    borderColor: gray[200],
+    paddingHorizontal: 9,
+    paddingVertical: 4,
   },
-  title: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
+  whitePillText: {
+    fontSize: 10.5,
+    fontWeight: '600',
     color: gray[900],
+  },
+  darkPill: {
+    borderRadius: 999,
+    backgroundColor: gray[900],
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  darkPillText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: gray.white,
   },
   statusBadge: {
     borderRadius: 999,
     paddingHorizontal: 9,
-    paddingVertical: 3,
+    paddingVertical: 4,
   },
   statusAvailable: {
     backgroundColor: gray[900],
@@ -220,7 +313,7 @@ const styles = StyleSheet.create({
   statusSuspended: {
     backgroundColor: gray[100],
     borderWidth: 1,
-    borderColor: gray[400],
+    borderColor: gray[300],
   },
   statusSuspendedText: {
     color: gray[700],
@@ -229,6 +322,56 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
   },
+  bottomTagsRow: {
+    position: 'absolute',
+    bottom: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  bottomLeftTags: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  photoCountPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(24,24,27,0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  photoCountText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: gray.white,
+  },
+  body: {
+    padding: 14,
+    gap: 10,
+  },
+  titlePriceRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  titleCol: {
+    flex: 1,
+    gap: 3,
+  },
+  title: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: gray[900],
+  },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -236,69 +379,56 @@ const styles = StyleSheet.create({
   },
   metaText: {
     flex: 1,
-    fontSize: 12.5,
-    color: gray[600],
-  },
-  categoryText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: gray[700],
+    color: gray[500],
   },
-  metricsRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 2,
-  },
-  rentGroup: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 4,
+  priceCol: {
+    alignItems: 'flex-end',
   },
   perHeadRent: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '700',
     color: gray[900],
   },
-  rentSub: {
+  rentUnit: {
     fontSize: 11,
+    fontWeight: '400',
     color: gray[500],
   },
   totalRent: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: gray[600],
+    fontSize: 10.5,
+    color: gray[500],
+    marginTop: 1,
   },
-  occupancyRow: {
+  specBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: 12,
-    backgroundColor: gray[50],
-    borderWidth: 1,
-    borderColor: gray[200],
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    gap: 8,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: gray[100],
   },
   occupancyLeft: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   occupancyText: {
-    fontSize: 12.5,
+    flex: 1,
+    fontSize: 11.5,
     fontWeight: '600',
-    color: gray[800],
+    color: gray[700],
   },
   pricingTag: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
-    color: gray[500],
-  },
-  divider: {
-    height: 1,
-    backgroundColor: gray[200],
+    color: gray[700],
+    backgroundColor: gray[100],
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -306,28 +436,30 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: gray[300],
-    backgroundColor: gray[50],
+    backgroundColor: gray.white,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  actionBtnInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   actionText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: gray[900],
   },
   bookedActionBtn: {
-    backgroundColor: gray[900],
     borderColor: gray[900],
+    backgroundColor: gray[900],
   },
   bookedActionText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: gray.white,
   },
 });

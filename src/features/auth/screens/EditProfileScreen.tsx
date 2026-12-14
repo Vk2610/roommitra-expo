@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { ArrowLeft, Camera, CheckCircle2, MapPin, RefreshCw, User } from 'lucide-react-native';
+import { ArrowLeft, Camera, CheckCircle2, RefreshCw, User } from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
 import { AuthInput } from '../components/AuthInput';
 import type { UpdateProfileInput } from '../types';
-import { validateName, validatePreferredCity } from '../validation';
+import { validateName } from '../validation';
 import { PhotoSourceSelector } from '@/src/components/media/PhotoSourceSelector';
 import { PublicImage } from '@/src/components/media/PublicImage';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
@@ -22,7 +22,6 @@ export const EditProfileScreen: React.FC = () => {
   const setUser = useAuthStore(state => state.setUser);
 
   const [name, setName] = useState(user?.name ?? '');
-  const [preferredCity, setPreferredCity] = useState(user?.preferredCity ?? '');
 
   const [sourceModalVisible, setSourceModalVisible] = useState(false);
   const [selectedPhotoFile, setSelectedPhotoFile] = useState<UploadFile | null>(null);
@@ -52,7 +51,6 @@ export const EditProfileScreen: React.FC = () => {
         .then(freshUser => {
           if (!active || dirtyRef.current) return;
           setName(freshUser.name);
-          setPreferredCity(freshUser.preferredCity ?? '');
         })
         .catch(() => {
           // Retain current store values if offline.
@@ -158,9 +156,8 @@ export const EditProfileScreen: React.FC = () => {
     if (saving || uploadingPhoto || !user) return;
 
     const trimmedName = name.trim();
-    const trimmedCity = preferredCity.trim();
 
-    const validationError = validateName(trimmedName) ?? validatePreferredCity(trimmedCity);
+    const validationError = validateName(trimmedName);
     if (validationError) {
       setError(validationError);
       return;
@@ -169,9 +166,6 @@ export const EditProfileScreen: React.FC = () => {
     const input: UpdateProfileInput = {};
     if (trimmedName !== user.name) {
       input.name = trimmedName;
-    }
-    if (trimmedCity && trimmedCity !== (user.preferredCity ?? '')) {
-      input.preferredCity = trimmedCity;
     }
     if (pendingUploadedUrl && pendingUploadedUrl !== (user.profilePictureUrl ?? '')) {
       input.profilePictureUrl = pendingUploadedUrl;
@@ -310,17 +304,6 @@ export const EditProfileScreen: React.FC = () => {
             onChangeText={value => { dirtyRef.current = true; setName(value); }}
             placeholder="Full name"
             icon={User}
-            autoCapitalize="words"
-          />
-        </View>
-
-        <View style={styles.fieldGroup}>
-          <Text style={styles.label}>Preferred city</Text>
-          <AuthInput
-            value={preferredCity}
-            onChangeText={value => { dirtyRef.current = true; setPreferredCity(value); }}
-            placeholder="Any Indian city or town"
-            icon={MapPin}
             autoCapitalize="words"
             returnKeyType="done"
             onSubmitEditing={handleSave}

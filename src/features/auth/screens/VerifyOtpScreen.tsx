@@ -10,7 +10,6 @@ import { OtpInput } from '../components/OtpInput';
 import { normalizeIndianPhone, validateOtp } from '../validation';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
-import { useCityStore } from '@/src/store/cityStore';
 import { gray } from '@/src/theme/colors';
 
 const RESEND_COOLDOWN_SECONDS = 30;
@@ -30,7 +29,6 @@ export const VerifyOtpScreen: React.FC = () => {
   const setUser = useAuthStore(state => state.setUser);
   const refreshMe = useAuthStore(state => state.refreshMe);
   const setPendingPhoneVerification = useAuthStore(state => state.setPendingPhoneVerification);
-  const setCityModalVisible = useCityStore(state => state.setCityModalVisible);
 
   const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
@@ -58,9 +56,6 @@ export const VerifyOtpScreen: React.FC = () => {
   const finishAndGoHome = () => {
     setPendingPhoneVerification(false);
     router.replace('/');
-    if (!user?.preferredCity) {
-      setCityModalVisible(true);
-    }
   };
 
   const handleBack = () => {

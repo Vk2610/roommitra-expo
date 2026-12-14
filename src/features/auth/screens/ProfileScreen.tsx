@@ -24,24 +24,20 @@ import {
 } from 'lucide-react-native';
 import { authApi } from '../api/authApi';
 import { AuthButton } from '../components/AuthButton';
-import type { SignupRole } from '../types';
 import { normalizeIndianPhone, validateOtp } from '../validation';
 import { PublicImage } from '@/src/components/media/PublicImage';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
+import { useCityStore } from '@/src/store/cityStore';
 import { gray } from '@/src/theme/colors';
-
-const ROLE_LABELS: Record<SignupRole, string> = {
-  TENANT: 'Tenant',
-  OWNER: 'Owner',
-  MESS_PROVIDER: 'Mess Provider',
-};
 
 const RATE_LIMIT_COOLDOWN_SECONDS = 30;
 
 export const ProfileScreen: React.FC = () => {
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const user = useAuthStore(state => state.user);
+  const discoveryCity = useCityStore(state => state.city);
+  const setCityModalVisible = useCityStore(state => state.setCityModalVisible);
   const refreshMe = useAuthStore(state => state.refreshMe);
   const setUser = useAuthStore(state => state.setUser);
   const logout = useAuthStore(state => state.logout);
@@ -87,7 +83,7 @@ export const ProfileScreen: React.FC = () => {
   );
 
   const handleVerifyOtp = async () => {
-    if (!user || otpLoading || otpCooldown > 0) return;
+    if (!user?.phone || otpLoading || otpCooldown > 0) return;
 
     const validationError = validateOtp(otp);
     if (validationError) {
@@ -135,7 +131,7 @@ export const ProfileScreen: React.FC = () => {
     setLoggingOut(true);
     try {
       await logout();
-      router.replace('/welcome');
+      router.replace('/login');
     } finally {
       setLoggingOut(false);
     }
@@ -174,17 +170,16 @@ export const ProfileScreen: React.FC = () => {
         <View style={styles.guestWrap}>
           <Text style={styles.screenTitle}>Profile</Text>
           <View style={styles.card}>
-            <Text style={styles.guestTitle}>You are browsing as a guest</Text>
+            <Text style={styles.guestTitle}>Sign in required</Text>
             <Text style={styles.guestBody}>
-              Log in or create an account to save your preferred city, edit your profile, and
-              verify your phone number.
+              Log in or create an account to manage your profile, visits, and listings.
             </Text>
             <View style={styles.guestActions}>
-              <AuthButton label="Log in" onPress={() => router.push('/login')} />
+              <AuthButton label="Log in" onPress={() => router.replace('/login')} />
               <AuthButton
                 label="Create an account"
                 variant="secondary"
-                onPress={() => router.push('/register')}
+                onPress={() => router.replace('/register')}
               />
             </View>
           </View>
@@ -249,21 +244,18 @@ export const ProfileScreen: React.FC = () => {
             <View style={styles.profileMeta}>
               <Text style={styles.userName}>{user.name}</Text>
               <Text style={styles.userEmail}>{user.email}</Text>
-              <View style={styles.roleBadge}>
-                <Text style={styles.roleBadgeText}>{ROLE_LABELS[user.role] ?? user.role}</Text>
-              </View>
             </View>
           </View>
 
           <View style={styles.divider} />
 
-          <View style={styles.detailRow}>
+          <Pressable style={styles.detailRow} onPress={() => setCityModalVisible(true)}>
             <View style={styles.detailLabelRow}>
               <MapPin size={15} color={gray[600]} />
-              <Text style={styles.detailLabel}>Preferred City</Text>
+              <Text style={styles.detailLabel}>Discovery City</Text>
             </View>
-            <Text style={styles.detailValue}>{user.preferredCity || 'Not set'}</Text>
-          </View>
+            <Text style={styles.detailValue}>{discoveryCity || 'Satara'}</Text>
+          </Pressable>
 
           <View style={styles.detailRow}>
             <View style={styles.detailLabelRow}>
@@ -271,7 +263,7 @@ export const ProfileScreen: React.FC = () => {
               <Text style={styles.detailLabel}>Phone</Text>
             </View>
             <View style={styles.phoneRight}>
-              <Text style={styles.detailValue}>{user.phone}</Text>
+              <Text style={styles.detailValue}>{user.phone || 'Not set'}</Text>
               {user.phoneVerified ? (
                 <View style={styles.verifiedBadge}>
                   <CheckCircle2 size={13} color="#15803D" />

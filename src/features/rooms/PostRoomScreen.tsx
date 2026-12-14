@@ -14,17 +14,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { type Href, router } from 'expo-router';
 import {
   AlertCircle,
-  ArrowLeft,
   Calendar,
+  Camera,
+  Check,
   MapPin,
+  X,
 } from 'lucide-react-native';
 import type { ElectricityBillResult } from '@/src/components/media/ElectricityBillPicker';
 import { OwnershipVerificationSection } from '@/src/components/media/OwnershipVerificationSection';
+import { PublicImage } from '@/src/components/media/PublicImage';
 import {
   RoomPhotoSection,
   type RoomUploadedPhoto,
 } from '@/src/components/media/RoomPhotoSection';
-import { formatINR } from '@/src/lib/currency';
+import { VerifiedIcon } from '@/src/components/common/Icons';
+import { formatINR, formatVacancy } from '@/src/lib/currency';
 import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { useCityStore } from '@/src/store/cityStore';
@@ -48,11 +52,19 @@ import {
 import { roomApi, toRoom } from './roomApi';
 import { invalidateRoomResources } from './useRoomResource';
 
+const STEP_LABELS: Record<1 | 2 | 3 | 4, string> = {
+  1: 'Owner Check',
+  2: 'Photos & Basics',
+  3: 'Vacancy & Rent',
+  4: 'Preview',
+};
+
 export const PostRoomScreen: React.FC = () => {
   const isAuthenticated = useAuthStore(s => s.isAuthenticated);
   const city = useCityStore(s => s.city);
   const setCityModalVisible = useCityStore(s => s.setCityModalVisible);
 
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [form, setForm] = useState<PostRoomFormState>(createInitialPostRoomForm);
   const [photos, setPhotos] = useState<RoomUploadedPhoto[]>([]);
   const [ownership, setOwnership] = useState<{
@@ -66,6 +78,7 @@ export const PostRoomScreen: React.FC = () => {
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const isSubmittingRef = useRef(false);
   const submissionKeyRef = useRef<{ signature: string; key: string } | null>(null);
   const hasPublishedRef = useRef(false);
@@ -92,6 +105,70 @@ export const PostRoomScreen: React.FC = () => {
     () => calculateRentPreview(form.pricingMode, form.rentText, form.maxOccupancyText),
     [form.pricingMode, form.rentText, form.maxOccupancyText]
   );
+
+  const scrollToTop = () => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const handleNextStep = () => {
+    if (step === 1) {
+      if (ownership.isOwner && !ownership.verification?.electricityBillToken) {
+        setError('Upload and verify an electricity bill to continue as owner.');
+        return;
+      }
+      setError(null);
+      setStep(2);
+      scrollToTop();
+      return;
+    }
+
+    if (step === 2) {
+      if (photos.length === 0) {
+        setError('Upload at least 1 room photo to continue.');
+        return;
+      }
+      if (!form.title.trim()) {
+        setError('Enter a listing title before continuing.');
+        return;
+      }
+      if (!form.locality.trim() || !form.exactAddress.trim()) {
+        setError('Enter both locality and exact address before continuing.');
+        return;
+      }
+      if (!form.approxLatText.trim() || !form.approxLngText.trim()) {
+        setError('Select an approximate map location before continuing.');
+        return;
+      }
+      setError(null);
+      setStep(3);
+      scrollToTop();
+      return;
+    }
+
+    if (step === 3) {
+      const validationResult = buildCreateRoomPayloadWithoutKey({
+        form,
+        city,
+        ownership,
+        photos,
+      });
+      if ('error' in validationResult) {
+        setError(validationResult.error);
+        return;
+      }
+      setError(null);
+      setStep(4);
+      scrollToTop();
+    }
+  };
+
+  const handlePrevStep = () => {
+    setError(null);
+    if (step > 1) {
+      setStep(prev => (prev - 1) as 1 | 2 | 3 | 4);
+      scrollToTop();
+    }
+  };
 
   const handlePublish = async () => {
     if (publishing || isSubmittingRef.current || hasPublishedRef.current) return;
@@ -172,19 +249,60 @@ export const PostRoomScreen: React.FC = () => {
     }
   };
 
+  const canProceedStep1 = !ownership.isOwner || Boolean(ownership.verification?.electricityBillToken);
+  const coverPreviewPhoto = photos.find(p => p.isCover) ?? photos[0] ?? null;
+  const selectedRoomTypeLabel =
+    ROOM_TYPE_OPTIONS.find(o => o.value === form.roomType)?.label ?? form.roomType;
+  const selectedGenderLabel =
+    PREFERRED_FOR_OPTIONS.find(o => o.value === form.preferredFor)?.label ?? form.preferredFor;
+  const selectedFurnishingLabel =
+    FURNISHING_OPTIONS.find(o => o.value === form.furnishing)?.label ?? form.furnishing;
+  const parsedAvailable = Number.parseInt(form.availableOccupancyText, 10) || 1;
+  const parsedMax = Number.parseInt(form.maxOccupancyText, 10) || parsedAvailable;
+  const displayPerHead = rentPreview.valid
+    ? rentPreview.perHeadRent ?? Number.parseInt(form.rentText, 10) ?? 0
+    : Number.parseInt(form.rentText, 10) || 0;
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      {/* Prototype Top Bar */}
       <View style={styles.topBar}>
+        <View style={styles.topLeft}>
+          <Pressable
+            style={[styles.closeBtn]}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
+            <View>
+              <X size={16} color={gray[900]} />
+            </View>
+          </Pressable>
+          <View>
+            <Text style={styles.topTitle}>List a Room</Text>
+            <Text style={styles.topSubtitle}>
+              Step {step} of 4 · {STEP_LABELS[step]}
+            </Text>
+          </View>
+        </View>
+
         <Pressable
-          style={styles.backBtn}
-          onPress={() => router.back()}
+          style={[styles.cityBadge]}
+          onPress={() => setCityModalVisible(true)}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel="Change city"
         >
-          <ArrowLeft size={20} color={gray[900]} />
+          <View>
+            <Text style={styles.cityBadgeText}>{city}</Text>
+          </View>
         </Pressable>
-        <Text style={styles.topTitle}>List a Room</Text>
-        <View style={styles.topSpacer} />
+      </View>
+
+      {/* 4-Segment Progress Bar */}
+      <View style={styles.progressRow}>
+        {([1, 2, 3, 4] as const).map(s => (
+          <View key={s} style={[styles.progressSeg, step >= s && styles.progressSegActive]} />
+        ))}
       </View>
 
       <KeyboardAvoidingView
@@ -192,6 +310,7 @@ export const PostRoomScreen: React.FC = () => {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.body}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -204,33 +323,56 @@ export const PostRoomScreen: React.FC = () => {
                 room listing.
               </Text>
               <Pressable
-                style={styles.authNoticeBtn}
+                style={[styles.authNoticeBtn]}
                 onPress={() => router.push('/login')}
                 accessibilityRole="button"
               >
-                <Text style={styles.authNoticeBtnText}>Log in</Text>
+                <View>
+                  <Text style={styles.authNoticeBtnText}>Log in</Text>
+                </View>
               </Pressable>
             </View>
           ) : null}
 
-          {/* 1. Property Details */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Property Details</Text>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Listing title *</Text>
-              <TextInput
-                value={form.title}
-                onChangeText={val => updateField('title', val)}
-                placeholder="e.g. Spacious 1 RK near YCIS College"
-                placeholderTextColor={gray[400]}
-                style={styles.input}
-                maxLength={120}
-              />
+          {/* STEP 1 — OWNER CHECK + LIST A ROOM / POST A MESS SWITCHER */}
+          <View style={[styles.stepWrap, step !== 1 && styles.hiddenStep]}>
+            <View style={styles.modeSwitchTrack}>
+              <View style={[styles.modeSwitchBtn, styles.modeSwitchBtnActive]}>
+                <Text style={styles.modeSwitchTextActive}>List a Room</Text>
+              </View>
+              <Pressable
+                style={[styles.modeSwitchBtn]}
+                onPress={() => router.push('/post-mess' as Href)}
+                accessibilityRole="button"
+                accessibilityLabel="Post a Mess"
+              >
+                <View>
+                  <Text style={styles.modeSwitchText}>Post a Mess</Text>
+                </View>
+              </Pressable>
             </View>
 
+            <OwnershipVerificationSection
+              onOwnershipStateChange={nextOwnership => {
+                setOwnership(nextOwnership);
+                if (error) setError(null);
+              }}
+            />
+          </View>
+
+          {/* STEP 2 — PHOTOS & BASICS + LOCATION */}
+          <View style={[styles.stepWrap, step !== 2 && styles.hiddenStep]}>
+            <RoomPhotoSection
+              onPhotosChange={nextPhotos => {
+                setPhotos(nextPhotos);
+                if (error) setError(null);
+              }}
+            />
+
+            <View style={styles.divider} />
+
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Property category *</Text>
+              <Text style={styles.label}>Property Category *</Text>
               <View style={styles.pillsWrap}>
                 {CATEGORY_OPTIONS.map(opt => {
                   const selected = form.category === opt.value;
@@ -252,7 +394,7 @@ export const PostRoomScreen: React.FC = () => {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Room type *</Text>
+              <Text style={styles.label}>Sharing / Room Type *</Text>
               <View style={styles.pillsWrap}>
                 {ROOM_TYPE_OPTIONS.map(opt => {
                   const selected = form.roomType === opt.value;
@@ -274,55 +416,16 @@ export const PostRoomScreen: React.FC = () => {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Preferred tenants *</Text>
-              <View style={styles.pillsWrap}>
-                {PREFERRED_FOR_OPTIONS.map(opt => {
-                  const selected = form.preferredFor === opt.value;
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      style={[styles.pill, selected && styles.pillSelected]}
-                      onPress={() => updateField('preferredFor', opt.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                    >
-                      <Text style={[styles.pillText, selected && styles.pillTextSelected]}>
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <Text style={styles.label}>Property Title *</Text>
+              <TextInput
+                value={form.title}
+                onChangeText={val => updateField('title', val)}
+                placeholder="e.g. Spacious 1 RK near YCIS College"
+                placeholderTextColor={gray[400]}
+                style={styles.input}
+                maxLength={120}
+              />
             </View>
-
-            <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Furnishing type *</Text>
-              <View style={styles.pillsWrap}>
-                {FURNISHING_OPTIONS.map(opt => {
-                  const selected = form.furnishing === opt.value;
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      style={[styles.pill, selected && styles.pillSelected]}
-                      onPress={() => updateField('furnishing', opt.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                    >
-                      <Text style={[styles.pillText, selected && styles.pillTextSelected]}>
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          {/* 2. Location */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Location</Text>
 
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>City *</Text>
@@ -352,7 +455,7 @@ export const PostRoomScreen: React.FC = () => {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Exact address *</Text>
+              <Text style={styles.label}>Exact Address *</Text>
               <TextInput
                 value={form.exactAddress}
                 onChangeText={val => updateField('exactAddress', val)}
@@ -364,7 +467,7 @@ export const PostRoomScreen: React.FC = () => {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Nearby college (optional)</Text>
+              <Text style={styles.label}>Nearby College (optional)</Text>
               <TextInput
                 value={form.nearCollege}
                 onChangeText={val => updateField('nearCollege', val)}
@@ -386,7 +489,7 @@ export const PostRoomScreen: React.FC = () => {
             </View>
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Approximate map location *</Text>
+              <Text style={styles.label}>Approximate Map Location *</Text>
               <View style={styles.locationPickerCard}>
                 <View style={styles.locationPickerInfo}>
                   <MapPin size={16} color={gray[900]} />
@@ -452,27 +555,34 @@ export const PostRoomScreen: React.FC = () => {
             ) : null}
           </View>
 
-          <View style={styles.divider} />
-
-          {/* 3. Pricing and Occupancy */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Pricing & Occupancy</Text>
-
+          {/* STEP 3 — VACANCY, RENT & PREFERENCES */}
+          <View style={[styles.stepWrap, step !== 3 && styles.hiddenStep]}>
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Pricing mode *</Text>
-              <View style={styles.segmentedTrack}>
-                {PRICING_MODE_OPTIONS.map(opt => {
-                  const selected = form.pricingMode === opt.value;
+              <View style={styles.labelRow}>
+                <Text style={styles.label}>People Vacancy Available *</Text>
+                <View style={styles.vacancyChip}>
+                  <Text style={styles.vacancyChipText}>{formatVacancy(parsedAvailable)}</Text>
+                </View>
+              </View>
+              <View style={styles.vacancyGrid}>
+                {[1, 2, 3, 4, 5, 6].map(cnt => {
+                  const selected = parsedAvailable === cnt;
                   return (
                     <Pressable
-                      key={opt.value}
-                      style={[styles.segmentBtn, selected && styles.segmentBtnSelected]}
-                      onPress={() => updateField('pricingMode', opt.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
+                      key={cnt}
+                      style={[styles.vacancyBtn, selected && styles.vacancyBtnSelected]}
+                      onPress={() => {
+                        updateField('availableOccupancyText', String(cnt));
+                        if (parsedMax < cnt) {
+                          updateField('maxOccupancyText', String(cnt));
+                        }
+                      }}
+                      accessibilityRole="button"
                     >
-                      <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
-                        {opt.label}
+                      <Text
+                        style={[styles.vacancyBtnText, selected && styles.vacancyBtnTextSelected]}
+                      >
+                        {cnt === 6 ? '6+' : String(cnt)}
                       </Text>
                     </Pressable>
                   );
@@ -502,6 +612,28 @@ export const PostRoomScreen: React.FC = () => {
                   keyboardType="number-pad"
                   style={styles.input}
                 />
+              </View>
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Pricing mode *</Text>
+              <View style={styles.segmentedTrack}>
+                {PRICING_MODE_OPTIONS.map(opt => {
+                  const selected = form.pricingMode === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      style={[styles.segmentBtn, selected && styles.segmentBtnSelected]}
+                      onPress={() => updateField('pricingMode', opt.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                    >
+                      <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
 
@@ -590,13 +722,50 @@ export const PostRoomScreen: React.FC = () => {
                 />
               </View>
             </View>
-          </View>
 
-          <View style={styles.divider} />
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Preferred For *</Text>
+              <View style={styles.pillsWrap}>
+                {PREFERRED_FOR_OPTIONS.map(opt => {
+                  const selected = form.preferredFor === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      style={[styles.pill, selected && styles.pillSelected]}
+                      onPress={() => updateField('preferredFor', opt.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                    >
+                      <Text style={[styles.pillText, selected && styles.pillTextSelected]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
 
-          {/* 4. Amenities and Availability */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Amenities & Availability</Text>
+            <View style={styles.fieldGroup}>
+              <Text style={styles.label}>Furnishing *</Text>
+              <View style={styles.pillsWrap}>
+                {FURNISHING_OPTIONS.map(opt => {
+                  const selected = form.furnishing === opt.value;
+                  return (
+                    <Pressable
+                      key={opt.value}
+                      style={[styles.pill, selected && styles.pillSelected]}
+                      onPress={() => updateField('furnishing', opt.value)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                    >
+                      <Text style={[styles.pillText, selected && styles.pillTextSelected]}>
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
 
             <View style={styles.fieldGroup}>
               <Text style={styles.label}>Amenities</Text>
@@ -669,25 +838,101 @@ export const PostRoomScreen: React.FC = () => {
             </View>
           </View>
 
-          <View style={styles.divider} />
+          {/* STEP 4 — PREVIEW & PUBLISH */}
+          <View style={[styles.stepWrap, step !== 4 && styles.hiddenStep]}>
+            <View style={styles.previewBanner}>
+              <View style={styles.previewBannerRow}>
+                <Check size={15} color={gray[900]} />
+                <Text style={styles.previewBannerTitle}>
+                  {ownership.isOwner ? 'Verified Owner Post' : 'Direct Tenant Post'}
+                </Text>
+              </View>
+              <Text style={styles.previewBannerSub}>
+                {photos.length} room {photos.length === 1 ? 'photo' : 'photos'} ·{' '}
+                {formatVacancy(parsedAvailable)} · Listing card preview below
+              </Text>
+            </View>
 
-          {/* 5. Phase 2 Property Photos */}
-          <RoomPhotoSection
-            onPhotosChange={nextPhotos => {
-              setPhotos(nextPhotos);
-              if (error) setError(null);
-            }}
-          />
+            <View style={styles.cardPreview}>
+              <View style={styles.cardPreviewHero}>
+                <PublicImage
+                  uri={coverPreviewPhoto?.imageUrl ?? null}
+                  width="100%"
+                  height="100%"
+                  borderRadius={0}
+                  fallbackText="Room Photo"
+                />
+                <View style={styles.cardTagsTop}>
+                  <View style={styles.cardPillWhite}>
+                    <Text style={styles.cardPillWhiteText}>{selectedRoomTypeLabel}</Text>
+                  </View>
+                  <View style={styles.cardPillDark}>
+                    <Text style={styles.cardPillDarkText}>{formatVacancy(parsedAvailable)}</Text>
+                  </View>
+                  <View style={styles.cardPillGray}>
+                    <Text style={styles.cardPillGrayText}>{selectedGenderLabel}</Text>
+                  </View>
+                  <View style={styles.cardPillGray}>
+                    <Text style={styles.cardPillGrayText}>{selectedFurnishingLabel}</Text>
+                  </View>
+                </View>
 
-          <View style={styles.divider} />
+                <View style={styles.cardTagsBottom}>
+                  <View style={styles.cardTagsBottomLeft}>
+                    {ownership.isOwner ? (
+                      <View style={styles.cardPillWhite}>
+                        <VerifiedIcon size={11} color={gray[900]} />
+                        <Text style={styles.cardPillWhiteText}>Verified</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <View style={styles.cardPhotoPill}>
+                    <Camera size={11} color={gray.white} />
+                    <Text style={styles.cardPhotoPillText}>
+                      {photos.length} {photos.length === 1 ? 'Photo' : 'Photos'}
+                    </Text>
+                  </View>
+                </View>
+              </View>
 
-          {/* 6. Phase 2 Ownership Verification */}
-          <OwnershipVerificationSection
-            onOwnershipStateChange={nextOwnership => {
-              setOwnership(nextOwnership);
-              if (error) setError(null);
-            }}
-          />
+              <View style={styles.cardPreviewBody}>
+                <View style={styles.cardPreviewRow}>
+                  <View style={styles.cardPreviewTitleCol}>
+                    <Text style={styles.cardPreviewTitle} numberOfLines={1}>
+                      {form.title.trim() || `${form.locality || city} ${selectedRoomTypeLabel} Stay`}
+                    </Text>
+                    <View style={styles.cardPreviewLocRow}>
+                      <MapPin size={12} color={gray[500]} />
+                      <Text style={styles.cardPreviewLoc} numberOfLines={1}>
+                        {form.locality.trim() || 'Locality'}, {city}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.cardPreviewPriceCol}>
+                    <Text style={styles.cardPreviewPrice}>
+                      {formatINR(displayPerHead)}
+                      <Text style={styles.cardPreviewPriceUnit}>/mo</Text>
+                    </Text>
+                    <Text style={styles.cardPreviewBrokerage}>
+                      {Number.parseInt(form.brokerageChargeText, 10) > 0
+                        ? `Brokerage ${formatINR(Number.parseInt(form.brokerageChargeText, 10))}`
+                        : 'Zero brokerage'}
+                    </Text>
+                  </View>
+                </View>
+
+                {form.amenities.length > 0 ? (
+                  <View style={styles.cardAmenitiesRow}>
+                    {form.amenities.slice(0, 4).map(am => (
+                      <View key={am} style={styles.cardAmenityChip}>
+                        <Text style={styles.cardAmenityText}>{am}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          </View>
 
           {error ? (
             <View style={styles.errorBanner}>
@@ -697,19 +942,58 @@ export const PostRoomScreen: React.FC = () => {
           ) : null}
         </ScrollView>
 
+        {/* Wizard Footer */}
         <View style={styles.footer}>
-          <Pressable
-            onPress={() => void handlePublish()}
-            disabled={publishing}
-            style={[styles.publishBtn, publishing && styles.publishBtnDisabled]}
-            accessibilityRole="button"
-            accessibilityLabel="Publish room listing"
-          >
-            {publishing ? <ActivityIndicator size="small" color={gray.white} /> : null}
-            <Text style={styles.publishBtnText}>
-              {publishing ? 'Publishing listing…' : 'Publish Room Listing'}
-            </Text>
-          </Pressable>
+          {step > 1 ? (
+            <Pressable
+              onPress={handlePrevStep}
+              disabled={publishing}
+              style={[styles.backStepBtn]}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
+            >
+              <View>
+                <Text style={styles.backStepText}>Back</Text>
+              </View>
+            </Pressable>
+          ) : null}
+
+          {step < 4 ? (
+            <Pressable
+              onPress={handleNextStep}
+              style={[
+                styles.publishBtn,
+                styles.flex,
+                step === 1 && !canProceedStep1 && styles.publishBtnMuted,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Continue"
+            >
+              <View>
+                <Text
+                  style={[
+                    styles.publishBtnText,
+                    step === 1 && !canProceedStep1 && styles.publishBtnMutedText,
+                  ]}
+                >
+                  Continue
+                </Text>
+              </View>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void handlePublish()}
+              disabled={publishing}
+              style={[styles.publishBtn, styles.flex, publishing && styles.publishBtnDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel="Publish Room"
+            >
+              {publishing ? <ActivityIndicator size="small" color={gray.white} /> : null}
+              <Text style={styles.publishBtnText}>
+                {publishing ? 'Publishing…' : 'Publish Room'}
+              </Text>
+            </Pressable>
+          )}
         </View>
       </KeyboardAvoidingView>
 
@@ -753,19 +1037,73 @@ const styles = StyleSheet.create({
     borderBottomColor: gray[200],
     backgroundColor: gray.white,
   },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  topLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: gray[200],
-    backgroundColor: gray[50],
+    backgroundColor: gray[100],
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topTitle: { fontSize: 17, fontWeight: '800', color: gray[900] },
-  topSpacer: { width: 38 },
-  body: { padding: 18, gap: 20, paddingBottom: 32 },
+  topTitle: { fontSize: 17, fontWeight: '700', color: gray[900], lineHeight: 20 },
+  topSubtitle: { fontSize: 11, color: gray[500], marginTop: 2 },
+  cityBadge: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray[100],
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  cityBadgeText: { fontSize: 11, fontWeight: '600', color: gray[800] },
+  progressRow: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 4,
+    backgroundColor: gray.white,
+  },
+  progressSeg: {
+    flex: 1,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: gray[200],
+  },
+  progressSegActive: {
+    backgroundColor: gray[900],
+  },
+  body: { padding: 16, gap: 18, paddingBottom: 32 },
+  stepWrap: { gap: 16 },
+  hiddenStep: { display: 'none' },
+  modeSwitchTrack: {
+    flexDirection: 'row',
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray[100],
+    padding: 4,
+    gap: 4,
+  },
+  modeSwitchBtn: {
+    flex: 1,
+    height: 34,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeSwitchBtnActive: {
+    backgroundColor: gray[900],
+  },
+  modeSwitchText: { fontSize: 12, fontWeight: '600', color: gray[700] },
+  modeSwitchTextActive: { fontSize: 12, fontWeight: '600', color: gray.white },
   authNoticeCard: {
     borderRadius: 16,
     borderWidth: 1,
@@ -784,53 +1122,82 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   authNoticeBtnText: { fontSize: 12.5, fontWeight: '700', color: gray.white },
-  section: { gap: 14 },
-  sectionTitle: { fontSize: 16.5, fontWeight: '800', color: gray[900] },
   fieldGroup: { gap: 6 },
-  label: { fontSize: 12.5, fontWeight: '700', color: gray[700] },
-  input: {
-    minHeight: 46,
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  label: { fontSize: 13, fontWeight: '600', color: gray[900] },
+  vacancyChip: {
+    borderRadius: 999,
+    backgroundColor: gray[900],
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  vacancyChipText: { fontSize: 11, fontWeight: '600', color: gray.white },
+  vacancyGrid: { flexDirection: 'row', gap: 8 },
+  vacancyBtn: {
+    flex: 1,
+    height: 40,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: gray[300],
+    borderColor: gray[200],
     backgroundColor: gray[50],
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: gray[900],
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  multilineInput: {
-    minHeight: 74,
-    textAlignVertical: 'top',
+  vacancyBtnSelected: {
+    backgroundColor: gray[900],
+    borderColor: gray[900],
   },
-  pillsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: {
-    minHeight: 38,
+  vacancyBtnText: { fontSize: 13, fontWeight: '600', color: gray[800] },
+  vacancyBtnTextSelected: { color: gray.white },
+  input: {
+    minHeight: 44,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: gray[300],
     backgroundColor: gray[50],
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: gray[900],
+  },
+  multilineInput: {
+    minHeight: 74,
+    borderRadius: 18,
+    textAlignVertical: 'top',
+  },
+  pillsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  pill: {
+    minHeight: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray[50],
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     justifyContent: 'center',
     alignItems: 'center',
   },
   pillSelected: { backgroundColor: gray[900], borderColor: gray[900] },
-  pillText: { fontSize: 13, fontWeight: '600', color: gray[800] },
-  pillTextSelected: { color: gray.white },
+  pillText: { fontSize: 12.5, fontWeight: '500', color: gray[700] },
+  pillTextSelected: { color: gray.white, fontWeight: '600' },
   cityPickerRow: {
-    minHeight: 46,
-    borderRadius: 14,
+    minHeight: 44,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: gray[300],
     backgroundColor: gray[50],
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   cityPickerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  cityValue: { fontSize: 14, fontWeight: '700', color: gray[900] },
+  cityValue: { fontSize: 13.5, fontWeight: '700', color: gray[900] },
   changeLink: { fontSize: 12.5, fontWeight: '700', color: gray[900], textDecorationLine: 'underline' },
   rowTwoCol: { flexDirection: 'row', gap: 10 },
   helperNote: { fontSize: 11.5, lineHeight: 16, color: gray[500] },
@@ -839,7 +1206,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: gray[300],
     backgroundColor: gray[50],
@@ -847,7 +1214,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   locationPickerInfo: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  locationCoordsText: { flex: 1, fontSize: 13, fontWeight: '600', color: gray[800] },
+  locationCoordsText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: gray[800] },
   selectLocationBtn: {
     borderRadius: 999,
     backgroundColor: gray[900],
@@ -872,16 +1239,16 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
-    height: 38,
+    height: 36,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   segmentBtnSelected: { backgroundColor: gray[900] },
-  segmentText: { fontSize: 13, fontWeight: '600', color: gray[700] },
+  segmentText: { fontSize: 12.5, fontWeight: '600', color: gray[700] },
   segmentTextSelected: { color: gray.white, fontWeight: '700' },
   previewCard: {
-    borderRadius: 14,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: gray[200],
     backgroundColor: gray[50],
@@ -889,14 +1256,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   previewLabel: { fontSize: 10.5, fontWeight: '700', letterSpacing: 0.8, color: gray[500] },
-  previewValue: { fontSize: 18, fontWeight: '800', color: gray[900] },
+  previewValue: { fontSize: 17, fontWeight: '800', color: gray[900] },
   previewSub: { fontSize: 11.5, lineHeight: 16, color: gray[600] },
   dateRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   dateInput: { flex: 1 },
   calendarBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: gray[300],
     backgroundColor: gray[50],
@@ -904,11 +1271,128 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   divider: { height: 1, backgroundColor: gray[200] },
+  previewBanner: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray[50],
+    padding: 14,
+    gap: 4,
+  },
+  previewBannerRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  previewBannerTitle: { fontSize: 13.5, fontWeight: '700', color: gray[900] },
+  previewBannerSub: { fontSize: 11.5, color: gray[500] },
+  cardPreview: {
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: gray[200],
+    backgroundColor: gray.white,
+    overflow: 'hidden',
+  },
+  cardPreviewHero: {
+    width: '100%',
+    aspectRatio: 16 / 10,
+    backgroundColor: gray[200],
+    borderBottomWidth: 1,
+    borderBottomColor: gray[200],
+    position: 'relative',
+  },
+  cardTagsTop: {
+    position: 'absolute',
+    top: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  cardPillWhite: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderWidth: 1,
+    borderColor: gray[200],
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  cardPillWhiteText: { fontSize: 10.5, fontWeight: '600', color: gray[900] },
+  cardPillDark: {
+    borderRadius: 999,
+    backgroundColor: gray[900],
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  cardPillDarkText: { fontSize: 10.5, fontWeight: '600', color: gray.white },
+  cardPillGray: {
+    borderRadius: 999,
+    backgroundColor: 'rgba(244,244,245,0.95)',
+    borderWidth: 1,
+    borderColor: gray[300],
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  cardPillGrayText: { fontSize: 10, fontWeight: '600', color: gray[800] },
+  cardTagsBottom: {
+    position: 'absolute',
+    bottom: 10,
+    left: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  cardTagsBottomLeft: { flexDirection: 'row', gap: 6 },
+  cardPhotoPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(24,24,27,0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  cardPhotoPillText: { fontSize: 10.5, fontWeight: '600', color: gray.white },
+  cardPreviewBody: { padding: 14, gap: 10 },
+  cardPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  cardPreviewTitleCol: { flex: 1, gap: 3 },
+  cardPreviewTitle: { fontSize: 14.5, fontWeight: '600', color: gray[900] },
+  cardPreviewLocRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  cardPreviewLoc: { flex: 1, fontSize: 12, color: gray[500] },
+  cardPreviewPriceCol: { alignItems: 'flex-end' },
+  cardPreviewPrice: { fontSize: 15, fontWeight: '700', color: gray[900] },
+  cardPreviewPriceUnit: { fontSize: 11, fontWeight: '400', color: gray[500] },
+  cardPreviewBrokerage: { fontSize: 10, color: gray[500], marginTop: 1 },
+  cardAmenitiesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: gray[100],
+  },
+  cardAmenityChip: {
+    borderRadius: 999,
+    backgroundColor: gray[50],
+    borderWidth: 1,
+    borderColor: gray[200],
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  cardAmenityText: { fontSize: 10.5, fontWeight: '500', color: gray[700] },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    borderRadius: 12,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: gray[900],
     backgroundColor: gray[100],
@@ -916,14 +1400,28 @@ const styles = StyleSheet.create({
   },
   errorText: { flex: 1, fontSize: 12.5, fontWeight: '600', color: gray[900], lineHeight: 18 },
   footer: {
-    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
     borderTopColor: gray[200],
     backgroundColor: gray.white,
   },
+  backStepBtn: {
+    height: 46,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: gray[300],
+    backgroundColor: gray.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backStepText: { fontSize: 13.5, fontWeight: '600', color: gray[800] },
   publishBtn: {
-    height: 52,
+    height: 46,
     borderRadius: 999,
     backgroundColor: gray[900],
     flexDirection: 'row',
@@ -931,6 +1429,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
+  publishBtnMuted: { backgroundColor: gray[300] },
   publishBtnDisabled: { opacity: 0.6 },
-  publishBtnText: { fontSize: 15, fontWeight: '700', color: gray.white },
+  publishBtnText: { fontSize: 14, fontWeight: '600', color: gray.white },
+  publishBtnMutedText: { color: gray[600] },
 });

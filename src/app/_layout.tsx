@@ -17,6 +17,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from 'nativewind';
 import { setUnauthenticatedHandler } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
+import { useCityStore } from '@/src/store/cityStore';
 import { CityPickerModal } from '@/src/components/modals/CityPickerModal';
 import { HoverPhotoPeekModal } from '@/src/components/modals/HoverPhotoPeekModal';
 import { MessDetailModal } from '@/src/components/modals/MessDetailModal';
@@ -46,7 +47,6 @@ export default function RootLayout() {
   const resourceOwner = useNotificationResource(state => state.owner);
   const authUser = useAuthStore(state => state.user);
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
-  const isGuest = useAuthStore(state => state.isGuest);
   const isHydrated = useAuthStore(state => state.isHydrated);
   const pendingPhoneVerification = useAuthStore(state => state.pendingPhoneVerification);
   const sessionRecoveryTarget = useAuthStore(state => state.sessionRecoveryTarget);
@@ -59,10 +59,13 @@ export default function RootLayout() {
 
   useEffect(() => {
     setUnauthenticatedHandler(() => {
+      useAuthStore.getState().setSessionNotice('Session expired. Please log in again.');
       void clearSessionLocal().finally(() => {
         router.replace('/login');
       });
     });
+    void useCityStore.getState().hydrateCity();
+    void useCityStore.getState().fetchSupportedCities();
     void hydrateSession();
 
     return () => {
@@ -81,7 +84,7 @@ export default function RootLayout() {
 
     const isInAuthGroup = firstSegment === '(auth)';
     const isOnVerifyOtp = isInAuthGroup && secondSegment === 'verify-otp';
-    if (!isAuthenticated && !isGuest && !isInAuthGroup) {
+    if (!isAuthenticated && !isInAuthGroup) {
       router.replace(sessionRecoveryTarget === 'login' ? '/login' : '/welcome');
     } else if (isAuthenticated && isInAuthGroup && !(isOnVerifyOtp && pendingPhoneVerification)) {
       router.replace('/');
@@ -90,7 +93,6 @@ export default function RootLayout() {
     firstSegment,
     secondSegment,
     isAuthenticated,
-    isGuest,
     isHydrated,
     pendingPhoneVerification,
     rootNavigationState?.key,
@@ -108,7 +110,7 @@ export default function RootLayout() {
       <MessDetailModal />
       <RatingOverlayModal />
       <PortalHost />
-      {isAuthenticated && !isGuest && banner && resourceOwner === authUser ? (
+      {isAuthenticated && banner && resourceOwner === authUser ? (
         <View
           pointerEvents="box-none"
           style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 100 }}

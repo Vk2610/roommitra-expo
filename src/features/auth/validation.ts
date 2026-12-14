@@ -1,11 +1,7 @@
-import type { SignupRole } from './types';
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INDIAN_PHONE_PATTERN = /^[6-9]\d{9}$/;
 const OTP_PATTERN = /^\d{6}$/;
 const HTTP_URL_PATTERN = /^https?:\/\/.+/i;
-
-const VALID_ROLES: ReadonlySet<SignupRole> = new Set(['TENANT', 'OWNER', 'MESS_PROVIDER']);
 
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
@@ -47,14 +43,22 @@ export function validatePassword(value: string): string | null {
   return null;
 }
 
-export function validateRole(value: SignupRole): string | null {
-  if (!VALID_ROLES.has(value)) {
-    return 'Select a valid account role.';
+export function validateResetEmail(value: string): string | null {
+  const normalized = normalizeEmail(value);
+  if (!normalized || normalized.length > 160 || !EMAIL_PATTERN.test(normalized)) {
+    return 'Enter a valid email address (max 160 characters).';
   }
   return null;
 }
 
-export function validatePreferredCity(value: string): string | null {
+export function validateConfirmPassword(password: string, confirmPassword: string): string | null {
+  if (password !== confirmPassword) {
+    return 'Passwords do not match.';
+  }
+  return null;
+}
+
+export function validateCityName(value: string): string | null {
   const trimmed = value.trim();
   if (trimmed.length > 60) {
     return 'City name must not exceed 60 characters.';

@@ -4,7 +4,6 @@ import type { AuthPayload, UserProfile } from '@/src/features/auth/types';
 import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { clearAllSensitiveDrafts } from '@/src/lib/mediaPickers';
 import { tokenStorage } from '@/src/lib/tokenStorage';
-import { setPreferredCitySyncHandler, useCityStore } from './cityStore';
 import { isMockMode } from '../mocks/mockConfig';
 
 type SessionRecoveryTarget = 'welcome' | 'login' | null;
@@ -15,6 +14,7 @@ interface AuthState {
   isHydrated: boolean;
   pendingPhoneVerification: boolean;
   sessionRecoveryTarget: SessionRecoveryTarget;
+  sessionNotice: string | null;
   user: UserProfile | null;
   hydrateSession: () => Promise<void>;
   applyAuthPayload: (
@@ -24,16 +24,10 @@ interface AuthState {
   refreshMe: () => Promise<UserProfile>;
   setUser: (user: UserProfile) => void;
   setPendingPhoneVerification: (pending: boolean) => void;
-  continueAsGuest: () => void;
+  setSessionNotice: (notice: string | null) => void;
   clearSessionLocal: () => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: (reason?: string) => Promise<boolean>;
-}
-
-function syncUserCity(user: UserProfile) {
-  if (user.preferredCity) {
-    useCityStore.getState().setCity(user.preferredCity);
-  }
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -42,6 +36,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isHydrated: false,
   pendingPhoneVerification: false,
   sessionRecoveryTarget: null,
+  sessionNotice: null,
   user: null,
 
   hydrateSession: async () => {
@@ -63,7 +58,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const user = await authApi.me({ skipUnauthenticatedHandler: true });
-      syncUserCity(user);
       set({
         user,
         isAuthenticated: true,
@@ -102,7 +96,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       clearAllSensitiveDrafts();
     }
     await tokenStorage.saveTokens(payload.accessToken, payload.refreshToken);
-    syncUserCity(payload.user);
     set({
       user: payload.user,
       isAuthenticated: true,
@@ -110,27 +103,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isHydrated: true,
       pendingPhoneVerification: options?.requirePhoneVerification ?? false,
       sessionRecoveryTarget: null,
+      sessionNotice: null,
     });
   },
 
   refreshMe: async () => {
     const user = await authApi.me();
-    syncUserCity(user);
     set({ user });
     return user;
   },
 
   setUser: user => {
-    syncUserCity(user);
     set({ user });
   },
 
   setPendingPhoneVerification: pendingPhoneVerification => set({ pendingPhoneVerification }),
 
-  continueAsGuest: () =>
-    set({
-      isGuest: true,
-    }),
+  setSessionNotice: sessionNotice => set({ sessionNotice }),
 
   clearSessionLocal: async () => {
     clearAllSensitiveDrafts();
@@ -163,14 +152,3 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return deleted;
   },
 }));
-
-setPreferredCitySyncHandler(async city => {
-  const { isAuthenticated, setUser } = useAuthStore.getState();
-  if (!isAuthenticated) return;
-  try {
-    const updatedUser = await authApi.updateProfile({ preferredCity: city });
-    setUser(updatedUser);
-  } catch {
-    // Keep local city selection active; UNAUTHENTICATED errors are handled by graphqlClient.
-  }
-});

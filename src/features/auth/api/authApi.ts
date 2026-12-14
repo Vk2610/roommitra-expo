@@ -13,8 +13,6 @@ const USER_FIELDS = `
   email
   phone
   profilePictureUrl
-  role
-  preferredCity
   phoneVerified
   createdAt
 `;
@@ -62,8 +60,8 @@ const ME_QUERY = `
 `;
 
 const UPDATE_PROFILE_MUTATION = `
-  mutation UpdateProfile($name: String, $preferredCity: String, $profilePictureUrl: String) {
-    updateProfile(name: $name, preferredCity: $preferredCity, profilePictureUrl: $profilePictureUrl) {
+  mutation UpdateProfile($name: String, $profilePictureUrl: String) {
+    updateProfile(name: $name, profilePictureUrl: $profilePictureUrl) {
       ${USER_FIELDS}
     }
   }
@@ -84,6 +82,18 @@ const LOGOUT_MUTATION = `
 const REQUEST_ACCOUNT_DELETION_MUTATION = `
   mutation RequestAccountDeletion($reason: String) {
     requestAccountDeletion(reason: $reason)
+  }
+`;
+
+const REQUEST_PASSWORD_RESET_MUTATION = `
+  mutation RequestPasswordReset($email: String!) {
+    requestPasswordReset(email: $email)
+  }
+`;
+
+const RESET_PASSWORD_MUTATION = `
+  mutation ResetPassword($email: String!, $otp: String!, $newPassword: String!) {
+    resetPassword(email: $email, otp: $otp, newPassword: $newPassword)
   }
 `;
 
@@ -125,7 +135,6 @@ export const authApi = {
   async updateProfile(input: UpdateProfileInput): Promise<UserProfile> {
     const variables: UpdateProfileInput = {};
     if (input.name !== undefined) variables.name = input.name;
-    if (input.preferredCity !== undefined) variables.preferredCity = input.preferredCity;
     if (input.profilePictureUrl !== undefined) variables.profilePictureUrl = input.profilePictureUrl;
 
     const data = await graphqlRequest<{ updateProfile: UserProfile }, UpdateProfileInput>(
@@ -161,5 +170,21 @@ export const authApi = {
       { requiresAuth: true },
     );
     return data.requestAccountDeletion;
+  },
+
+  async requestPasswordReset(email: string): Promise<boolean> {
+    const data = await graphqlRequest<{ requestPasswordReset: boolean }, { email: string }>(
+      REQUEST_PASSWORD_RESET_MUTATION,
+      { email },
+    );
+    return data.requestPasswordReset;
+  },
+
+  async resetPassword(email: string, otp: string, newPassword: string): Promise<boolean> {
+    const data = await graphqlRequest<
+      { resetPassword: boolean },
+      { email: string; otp: string; newPassword: string }
+    >(RESET_PASSWORD_MUTATION, { email, otp, newPassword });
+    return data.resetPassword;
   },
 };

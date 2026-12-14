@@ -27,21 +27,28 @@ export const OwnershipVerificationSection: React.FC<Props> = ({ onOwnershipState
 
   return (
     <View style={styles.container}>
-      <Text style={styles.heading}>Property Ownership</Text>
+      <View>
+        <Text style={styles.heading}>Are you the owner?</Text>
+        <Text style={styles.subheading}>
+          Sets your role tag (Owner or Tenant) for this specific post only.
+        </Text>
+      </View>
 
-      <View style={styles.optionsCol}>
+      <View style={styles.optionsRow}>
         <Pressable
           onPress={() => handleSelectChoice('owner')}
           style={[styles.optionCard, choice === 'owner' && styles.optionCardSelected]}
           accessibilityRole="radio"
           accessibilityState={{ selected: choice === 'owner' }}
         >
-          <View style={[styles.radioOuter, choice === 'owner' && styles.radioOuterSelected]}>
-            {choice === 'owner' ? <View style={styles.radioInner} /> : null}
+          <View style={styles.optionInner}>
+            <Text style={[styles.optionTitle, choice === 'owner' && styles.optionTitleSelected]}>
+              Yes
+            </Text>
+            <Text style={[styles.optionSub, choice === 'owner' && styles.optionSubSelected]}>
+              Owner
+            </Text>
           </View>
-          <Text style={[styles.optionText, choice === 'owner' && styles.optionTextSelected]}>
-            I am the property owner.
-          </Text>
         </Pressable>
 
         <Pressable
@@ -50,12 +57,14 @@ export const OwnershipVerificationSection: React.FC<Props> = ({ onOwnershipState
           accessibilityRole="radio"
           accessibilityState={{ selected: choice === 'non_owner' }}
         >
-          <View style={[styles.radioOuter, choice === 'non_owner' && styles.radioOuterSelected]}>
-            {choice === 'non_owner' ? <View style={styles.radioInner} /> : null}
+          <View style={styles.optionInner}>
+            <Text style={[styles.optionTitle, choice === 'non_owner' && styles.optionTitleSelected]}>
+              No
+            </Text>
+            <Text style={[styles.optionSub, choice === 'non_owner' && styles.optionSubSelected]}>
+              Tenant
+            </Text>
           </View>
-          <Text style={[styles.optionText, choice === 'non_owner' && styles.optionTextSelected]}>
-            I am not the property owner.
-          </Text>
         </Pressable>
       </View>
 
@@ -65,7 +74,9 @@ export const OwnershipVerificationSection: React.FC<Props> = ({ onOwnershipState
             onOwnershipStateChange?.({ isOwner: true, verification })
           }
         />
-      ) : null}
+      ) : (
+        <Text style={styles.noBillNote}>No bill needed — you can post directly.</Text>
+      )}
     </View>
   );
 };
@@ -75,53 +86,59 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   heading: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: gray[900],
+    letterSpacing: -0.3,
+  },
+  subheading: {
+    fontSize: 12,
+    color: gray[500],
+    marginTop: 3,
+    lineHeight: 17,
+  },
+  optionsRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  optionCard: {
+    flex: 1,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: gray[200],
+    backgroundColor: gray[50],
+    paddingVertical: 18,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionCardSelected: {
+    borderColor: gray[900],
+    backgroundColor: gray[900],
+  },
+  optionInner: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  optionTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: gray[900],
   },
-  optionsCol: {
-    gap: 8,
+  optionTitleSelected: {
+    color: gray.white,
   },
-  optionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: gray[200],
-    backgroundColor: gray[50],
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-  },
-  optionCardSelected: {
-    borderColor: gray[900],
-    backgroundColor: gray.white,
-  },
-  radioOuter: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: gray[400],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioOuterSelected: {
-    borderColor: gray[900],
-  },
-  radioInner: {
-    width: 9,
-    height: 9,
-    borderRadius: 4.5,
-    backgroundColor: gray[900],
-  },
-  optionText: {
-    fontSize: 13.5,
+  optionSub: {
+    fontSize: 12,
     fontWeight: '500',
-    color: gray[700],
+    color: gray[500],
   },
-  optionTextSelected: {
-    color: gray[900],
-    fontWeight: '700',
+  optionSubSelected: {
+    color: gray[300],
+  },
+  noBillNote: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: gray[600],
   },
 });

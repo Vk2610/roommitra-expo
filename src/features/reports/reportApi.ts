@@ -143,7 +143,10 @@ const requestOptions = { requiresAuth: true, skipUnauthenticatedHandler: true };
 export const reportApi = {
   async submit(input: SubmitReportInput): Promise<ReportRecord> {
     const variables = validateReportContentInput(input);
-    const data = await graphqlRequest<{ reportContent: unknown }>(
+    const data = await graphqlRequest<
+      { reportContent: unknown },
+      NormalizedReportContentVariables
+    >(
       REPORT_CONTENT_MUTATION,
       variables,
       requestOptions

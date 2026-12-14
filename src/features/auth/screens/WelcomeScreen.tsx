@@ -6,7 +6,6 @@ import { AuthButton } from '../components/AuthButton';
 import { AuthDivider } from '../components/AuthDivider';
 import { AuthLayout } from '../components/AuthLayout';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
-import { useAuthStore } from '@/src/store/authStore';
 import { gray } from '@/src/theme/colors';
 
 const BENEFITS = [
@@ -16,13 +15,6 @@ const BENEFITS = [
 ];
 
 export const WelcomeScreen: React.FC = () => {
-  const continueAsGuest = useAuthStore(state => state.continueAsGuest);
-
-  const handleNext = () => {
-    continueAsGuest();
-    router.replace('/');
-  };
-
   return (
     <AuthLayout>
       <View style={styles.content}>
@@ -48,12 +40,6 @@ export const WelcomeScreen: React.FC = () => {
           <AuthDivider />
           <GoogleSignInButton
             onPress={() => Alert.alert('Coming soon', 'Google sign-in is coming soon.')}
-          />
-          <AuthButton
-            label="Next"
-            variant="outline"
-            onPress={handleNext}
-            rightAccessory={<ArrowRight size={20} color={gray[900]} />}
           />
           <View style={styles.benefits}>
             {BENEFITS.map(benefit => (
