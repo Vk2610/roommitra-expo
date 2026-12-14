@@ -522,9 +522,16 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
           </Pressable>
         ) : null}
         {listing.postedByUserId !== currentUser?.id || !currentUser ? (
-        <Pressable style={styles.secondaryCta} disabled={enquiry.loading} onPress={()=>void enquiry.start()} accessibilityState={{busy:enquiry.loading}}>
-          <Text style={styles.secondaryCtaText}>{enquiry.loading?'Opening enquiry…':'Message'}</Text>
-        </Pressable>) : null}
+          <Pressable
+            style={styles.secondaryCta}
+            disabled={enquiry.loading}
+            onPress={() => void enquiry.start()}
+            accessibilityState={{ busy: enquiry.loading }}>
+            <Text style={styles.secondaryCtaText}>
+              {enquiry.loading ? 'Opening enquiry…' : 'Message'}
+            </Text>
+          </Pressable>
+        ) : null}
         {enquiry.error ? <Text accessibilityRole="alert">{enquiry.error}</Text> : null}
       </View>
       <ScheduleVisitSheet
@@ -564,9 +571,17 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
           visitTimeSlotLabel={booking.confirmation.visit.visitTimeSlot}
           visitStatus={booking.confirmation.visit.status}
           nextStepsMessage={booking.confirmation.nextStepsMessage}
-          openChatDisabled
-          onOpenChat={() => {}}
-          onMyVisits={() => { booking.closeConfirmation(); router.push('/my-visits'); }}
+          onOpenChat={() => {
+            const conversationId = booking.confirmation?.conversationId;
+            if (conversationId && useAuthStore.getState().isAuthenticated) {
+              booking.closeConfirmation();
+              router.push({ pathname: '/chat/[id]', params: { id: conversationId } });
+            }
+          }}
+          onMyVisits={() => {
+            booking.closeConfirmation();
+            router.push('/my-visits');
+          }}
           onClose={booking.closeConfirmation}
         />
       ) : null}

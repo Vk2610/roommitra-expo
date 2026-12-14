@@ -6,7 +6,10 @@ export type MockScenario =
   | 'validation'
   | 'not-found'
   | 'unauthorized'
-  | 'forbidden';
+  | 'forbidden'
+  | 'transport-interruption'
+  | 'unconfirmed'
+  | 'duplicate-event';
 
 // Expo inlines this exact environment-variable access. Never enable mocks in a release build.
 export function isMockMode(): boolean {

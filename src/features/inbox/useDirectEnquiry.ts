@@ -50,19 +50,7 @@ export function useDirectEnquiry(listing: ApiRoom | undefined, routeId: string) 
       if (!valid()) return;
       useInboxResource.getState().select(owner, conversation);
       useInboxResource.getState().invalidate();
-      Alert.alert(
-        'Conversation available in Inbox',
-        'Chat Thread is not available yet. You can view this enquiry in Inbox.',
-        [
-          { text: 'Stay here' },
-          {
-            text: 'Open Inbox',
-            onPress: () => {
-              if (valid()) router.push('/inbox');
-            },
-          },
-        ]
-      );
+      router.push({ pathname: '/chat/[id]', params: { id: conversation.id } });
     } catch (e) {
       if (valid() && isGraphQLApiError(e) && e.errorCode === 'NOT_FOUND') invalidateRoomResources();
       if (valid()) setError(e instanceof Error ? e.message : 'Unable to start enquiry.');

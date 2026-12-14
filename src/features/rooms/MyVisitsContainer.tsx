@@ -1,3 +1,6 @@
+import { inboxApi } from '../inbox/inboxApi';
+import { useInboxResource } from '../inbox/inboxResource';
+import type { Conversation } from '../inbox/types';
 import React, { useEffect, useRef, useState } from 'react';
 import { Redirect, router } from 'expo-router';
 import { useAuthStore } from '@/src/store/authStore';
@@ -13,6 +16,9 @@ export function MyVisitsContainer() {
   const user = useAuthStore((s) => s.user),
     authenticated = useAuthStore((s) => s.isAuthenticated),
     revision = useVisitsRevision((s) => s.revision);
+  const [chatRows, setChatRows] = useState<{ owner: typeof user; rows: Conversation[] } | null>(
+    null
+  );
   const [section, setSection] = useState<MyVisitsSection>('UPCOMING');
   const [state, setState] = useState<{ owner: typeof user; visits: VisitRequest[] }>({
     owner: user,
@@ -76,6 +82,25 @@ export function MyVisitsContainer() {
       sequence.current++;
     };
   }, [user, authenticated]);
+  useEffect(() => {
+    let active = true;
+    setChatRows(null);
+    if (user && authenticated)
+      void inboxApi
+        .list()
+        .then((rows) => {
+          if (active && useAuthStore.getState().user === user) setChatRows({ owner: user, rows });
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user, authenticated, revision]);
+  const resolveChat = (v: VisitRequest) => {
+    if (!user || v.visitorUserId !== user.id || chatRows?.owner !== user) return null;
+    const matches = chatRows.rows.filter((c) => c.listingId === v.listingId && c.hasVisitRequest);
+    return matches.length === 1 ? matches[0] : null;
+  };
   const lastRevision = useRef(revision);
   useEffect(() => {
     if (lastRevision.current !== revision) {
@@ -180,19 +205,26 @@ export function MyVisitsContainer() {
         showAccept: permits(v, 'accept'),
         showRequestReschedule: permits(v, 'reschedule'),
         showCancel: permits(v, 'cancel'),
-        showOpenChat: false,
+        showOpenChat: Boolean(resolveChat(v)),
       })}
       getDisabledActions={(v) => ({
         accept: Boolean(busy[v.id]),
         reschedule: Boolean(busy[v.id]),
         cancel: Boolean(busy[v.id]),
-        openChat: true,
+        openChat: !resolveChat(v),
       })}
       actionLoadingByVisitId={busy}
       actionErrorByVisitId={errors}
       onAcceptVisit={(v) => void act(v.id, 'accept')}
       onRequestReschedule={(v) => setDialog({ id: v.id, mode: 'reschedule' })}
       onCancelVisit={(v) => setDialog({ id: v.id, mode: 'cancel' })}
+      onOpenChat={(v) => {
+        const c = resolveChat(v);
+        if (c && user) {
+          useInboxResource.getState().select(user, c);
+          router.push({ pathname: '/chat/[id]', params: { id: c.id } });
+        }
+      }}
       onPressProperty={(v) => router.push({ pathname: '/room/[id]', params: { id: v.listingId } })}
       confirmationProps={
         dialog && target

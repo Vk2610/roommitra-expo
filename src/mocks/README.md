@@ -92,13 +92,79 @@ database, selected-image registry, bill tokens, idempotency cache and local comm
 clears frontend session resources, signs in the fixture user and refreshes discovery. It does not
 change the configured scenario or real persisted tokens.
 
-## Fixtures prepared, UI interactions pending
+## Phase 5 visits, Inbox and messaging
 
-Inbox/conversations/messages, notifications, room visit/enquiry records and Trial Meal/Monthly
-Tiffin enquiry records exist in `mockData.js`. `mockMessaging.ts` simulates local incoming/outgoing
-messages for adapter tests without sockets. The app has no implemented Inbox/notification service
-or STOMP connection, so those screens remain placeholders. Listing deletion has no production integration yet.
-No mock-only GraphQL operations or unfinished production features were added for these.
+All seven Phase 5 GraphQL handlers are present: `myScheduledVisits`, `inboxConversations`,
+`conversationMessages`, `bookVisit`, `respondToVisit`, `cancelVisit`, `startConversation`.
+The existing mock API database owns users, room creator maps, visits, conversations and messages.
+`mockMessaging.ts` references those records through accessors; it does not keep a parallel list.
+Seed visits are empty. Bookings create real in-memory PENDING visit fixtures and SYSTEM cards.
+The seeded direct conversation remains a chat until an actual visit is booked on that thread.
+
+Booking and direct enquiries reuse the listing/tenant participant pair. Multiple tenants may have
+separate threads for one listing. A visit promotes the same conversation to Visits without losing
+messages. Lister response accepts or requests rescheduling; both participants may cancel active
+visits. CANCELLED/COMPLETED are terminal. There is no replacement-slot or elapsed-time transition.
+Every successful transition appends one canonical SYSTEM card with an immutable visit snapshot.
+Repeated active responses intentionally create new events, matching the contract; replay is not
+silently treated as idempotent. Booking and outgoing-message keys simulate idempotent retries.
+These mock guarantees do not prove deployed backend guarantees or retention periods.
+
+The shared realtime manager selects a local adapter before socket creation. Local connection state
+and validated message/error interfaces reuse the production controller, without a WebSocket.
+Send persists one canonical USER record and echoes its clientMessageId. Same-key retries reuse it;
+conflicting user/payload reuse is rejected. History and Inbox read the same records. Simulated
+incoming messages use existing participant relationships, generated canonical UUIDs and session/
+reset guards. SYSTEM records broadcast through the same local manager boundary once.
+
+SYSTEM read state is per participant internally (`readByUserIds`, not a GraphQL field); one reader
+cannot clear the other participant's unread count. USER read state remains recipient-based.
+Read markers validate canonical boundaries and update only incoming records. The local reader
+refreshes authoritative Inbox data; it does not receive a counterfeit counterpart receipt. Receipt
+payloads can be generated for the counterpart, but simultaneous two-device receipt delivery is not
+emulated by this single-session adapter. Read bubbles also reconcile from canonical history.
+Opening Inbox does not mark messages read. Counts derive from full participant-owned records.
+
+Notification fixtures and existing local booking notices remain fixture behavior only. Phase 6,
+notification APIs/subscriptions and listing deletion are not implemented by this task.
+
+### Phase 5 scenario targeting (NOT EXECUTED)
+
+Use existing `mockConfig.scenario` and `operations` controls; no scenario was executed for this task.
+GraphQL targets are the seven root field names above. Realtime targets are `/app/chat.send` and
+`/app/chat.read`. The historical direct simulator remains a delayed helper, not a separate API.
+
+| Scenario | Static implementation |
+| --- | --- |
+| success | Normal authenticated query, mutation or local send/read |
+| empty | Queries return []; GraphQL mutations return null without mutation; realtime returns no event/mutation |
+| slow | Existing slow delay with session/reset checks |
+| network / validation / unauthorized / forbidden / not-found | Existing mockDelay failures before mutation |
+| transport-interruption | Realtime only: no mutation, local transport ERROR; restore scenario and explicitly reconnect/reload |
+| unconfirmed | Send only: persist keyed message but suppress echo; original payload/key stays pending |
+| duplicate-event | Send only: echo the same canonical message twice, without a second stored record |
+| read reconciliation | Ordinary read path plus account-switch/history reload; no special preset |
+| broker fragment/heartbeat/TLS or true multi-device receipt simulation | Unsupported; deployment/device verification required |
+
+Do not target the three new realtime-only presets at GraphQL operations and assume a GraphQL
+failure: nonmatching behavior remains normal success. No automatic retransmission is introduced.
+Manual uncertain retry retains the same key but may duplicate on an unconfirmed real backend;
+the UI labels this risk. Mock idempotency is only a simulation. Uncorrelated errors do not fail
+an arbitrary pending message. Local optimistic IDs and timestamps are not canonical server data.
+
+## Phase 5 reset and isolation
+
+The existing Reset data control re-clones all fixtures, clears booking/message/enquiry/publication
+key metadata and image registries, clears sensitive frontend/session resources, and rehydrates the
+fixture account. Pending mock delay/simulator operations check reset generation, active participant and token epoch.
+Conversation changes preserve session-scoped drafts; logout/account replacement clears sensitive
+canonical/pending/draft state and listeners. Backgrounding suspends the transport; foreground and
+reconnect recover through existing resource refresh. No real tokens or backend/socket are used.
+Do not toggle modes in a live session: fully reload as described above.
+
+See [Phase 5 backend handover](../../docs/Phase5_Backend_Integration_Requirements.md) for all ten
+contracts, limitations, status matrix and the NOT RUN future verification checklist. Simulated
+behavior and static inspection do not establish real backend compatibility or native readiness.
 
 Unknown operations fail explicitly instead of returning success or falling through to a network.
 Mock validation, ownership and room-create idempotency are exercised locally; they do not certify
@@ -107,7 +173,7 @@ backend contract compliance. Use live-backend and Android tests separately when 
 See [Phase 4 backend requirements](../../docs/Phase4_Backend_Integration_Requirements.md) for
 documented operations, proposed schema additions, ownership rules and remaining integration gaps.
 
-## Verification commands
+## Future verification commands — NOT RUN; separate authorization required
 
 ```powershell
 node --test tests/*.test.cjs
@@ -115,7 +181,7 @@ node --test tests/*.test.cjs
 ```
 
 The Node suite mocks native APIs, network transport and SecureStore. It does not start Expo,
-contact a backend or verify an Android device. No WebSocket/STOMP integration exists in this app.
+contact a backend or verify an Android device. Shared native STOMP infrastructure exists, but Mock Mode never opens it. Native compatibility remains unverified.
 
 Enquiry retry keys are held in memory per authenticated session, including across sheet remounts.
 They do not survive an app restart or a replacement session. The contract supplies no enquiry lookup

@@ -1,19 +1,76 @@
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockData } from './mockData';
-import type { MockMessage } from './mockTypes';
-
-// Local simulator only. Inbox/STOMP production integration is still a placeholder.
-// No sockets, subscriptions or timers are created by importing this module.
-let messages: MockMessage[] = mockData.messages.map((message) => ({ ...message }));
+import type { MockMessage, MockConversation } from './mockTypes';
+interface MessagingRecords {
+  messages: () => MockMessage[];
+  conversations: () => MockConversation[];
+  nextId: () => string;
+  session: () => { userId: string; epoch: number };
+}
+let records: MessagingRecords | undefined;
 let generation = 0;
+const messageListeners = new Set<(message: MockMessage) => void>();
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+// Adapter accessors reference mockApi's database; no second mutable message collection.
+export function bindMockMessaging(value: MessagingRecords): void {
+  records = value;
+}
 export function resetMockMessages(): void {
   requireMockMode();
   generation++;
-  messages = mockData.messages.map((message) => ({ ...message }));
+  if (records) {
+    const rows = records.messages();
+    rows.splice(0, rows.length, ...clone(mockData.messages));
+  }
 }
 export function mockMessages(): MockMessage[] {
   requireMockMode();
-  return messages.map((message) => ({ ...message }));
+  return clone(records ? records.messages() : mockData.messages);
+}
+export function isMockMessageRead(message: MockMessage, userId: string): boolean {
+  return message.senderType === 'SYSTEM'
+    ? (message.readByUserIds?.includes(userId) ?? false)
+    : message.read;
+}
+export function subscribeMockMessages(receive: (message: MockMessage) => void): () => void {
+  requireMockMode();
+  messageListeners.add(receive);
+  return () => {
+    messageListeners.delete(receive);
+  };
+}
+export function recordMockSystemMessage(message: MockMessage, emit = true): void {
+  requireMockMode();
+  if (!records) throw new Error('Mock message database is not initialized.');
+  const rows = records.messages();
+  if (rows.some((m) => m.id === message.id)) return;
+  rows.push(clone(message));
+  if (emit) {
+    const session = records.session(),
+      conversation = records.conversations().find((c) => c.id === message.conversationId);
+    if (conversation?.participantIds.includes(session.userId))
+      for (const listener of [...messageListeners]) {
+        try {
+          listener(clone(message));
+        } catch {
+          /* Local observer errors cannot duplicate mutations. */
+        }
+      }
+  }
+}
+export function markMockMessagesRead(ids: string[], readerId?: string): void {
+  requireMockMode();
+  if (!records) return;
+  const reader = readerId ?? records.session().userId,
+    selected = new Set(ids);
+  for (const message of records.messages()) {
+    if (!selected.has(message.id)) continue;
+    const conversation = records.conversations().find((c) => c.id === message.conversationId);
+    if (!conversation?.participantIds.includes(reader)) continue;
+    if (message.senderType === 'SYSTEM')
+      message.readByUserIds = [...new Set([...(message.readByUserIds ?? []), reader])];
+    else if (message.senderId !== reader) message.read = true;
+  }
 }
 export async function simulateMockMessage(
   conversationId: string,
@@ -21,26 +78,36 @@ export async function simulateMockMessage(
   text: string
 ): Promise<MockMessage> {
   requireMockMode();
-  const requestGeneration = generation;
-  const conversation = mockData.conversations.find((item) => item.id === conversationId);
-  if (!conversation?.participantIds.includes(senderId) || !text.trim() || text.length > 1000)
-    throw new Error('Invalid mock conversation, sender or message.');
+  if (!records) await import('./mockApi');
+  if (!records) throw new Error('Mock message database unavailable.');
+  const source = records,
+    session = source.session(),
+    requestGeneration = generation,
+    conversation = source.conversations().find((c) => c.id === conversationId);
+  if (
+    !conversation?.participantIds.includes(session.userId) ||
+    !conversation.participantIds.includes(senderId) ||
+    !text.trim() ||
+    text.length > 1000
+  )
+    throw new Error('Invalid mock conversation, participant or message.');
   await new Promise((resolve) => setTimeout(resolve, mockConfig.delayMs));
   requireMockMode();
-  if (requestGeneration !== generation) throw new Error('Mock messages were reset. Retry.');
+  if (
+    requestGeneration !== generation ||
+    source.session().epoch !== session.epoch ||
+    source.session().userId !== session.userId
+  )
+    throw new Error('Mock session or data changed. Retry.');
   const message: MockMessage = {
-    id: `80000000-0000-4000-8000-${String(messages.length + 1).padStart(12, '0')}`,
+    id: source.nextId(),
     conversationId,
     senderId,
+    senderType: 'USER',
     text: text.trim(),
-    read: senderId === mockData.users[0].id,
+    read: false,
     createdAt: new Date().toISOString(),
   };
-  messages.push(message);
-  return { ...message };
-}
-
-// Booking adapter mirrors the backend-created SYSTEM card; no socket or manual send.
-export function recordMockSystemMessage(message: MockMessage): void {
- requireMockMode(); messages.push({...message});
+  recordMockSystemMessage(message);
+  return clone(message);
 }

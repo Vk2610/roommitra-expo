@@ -33,17 +33,39 @@ async function deleteItem(key: string): Promise<void> {
   await SecureStore.deleteItemAsync(key);
 }
 
+const tokenListeners = new Set<() => void>();
+export function subscribeTokenChanges(listener: () => void): () => void {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+function notifyTokenChanges(): void {
+  for (const listener of tokenListeners) {
+    try {
+      listener();
+    } catch {
+      /* Storage must not depend on realtime consumers. */
+    }
+  }
+}
+
 export const tokenStorage = {
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
     if (isMockMode()) {
       (await import('../mocks/mockAuth')).mockTokens.save(accessToken, refreshToken);
+      notifyTokenChanges();
       return;
     }
-    if (accessToken.startsWith('roommitra-dev-mock-') || refreshToken.startsWith('roommitra-dev-mock-')) {
+    if (
+      accessToken.startsWith('roommitra-dev-mock-') ||
+      refreshToken.startsWith('roommitra-dev-mock-')
+    ) {
       throw new Error('Mock credentials cannot be persisted.');
     }
     assertRealSessionSafe();
     cachedAccessToken = accessToken;
+    notifyTokenChanges();
     await Promise.all([
       setItem(ACCESS_TOKEN_KEY, accessToken),
       setItem(REFRESH_TOKEN_KEY, refreshToken),
@@ -70,10 +92,12 @@ export const tokenStorage = {
   async clearTokens(): Promise<void> {
     if (isMockMode()) {
       (await import('../mocks/mockAuth')).mockTokens.clear();
+      notifyTokenChanges();
       return;
     }
     assertRealSessionSafe();
     cachedAccessToken = null;
     await Promise.all([deleteItem(ACCESS_TOKEN_KEY), deleteItem(REFRESH_TOKEN_KEY)]);
+    notifyTokenChanges();
   },
 };

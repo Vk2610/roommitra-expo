@@ -162,6 +162,18 @@ export function useVisitBooking(listing: ApiRoom | undefined, routeId: string) {
     close: () => {
       if (!busy.current) setVisible(false);
     },
-    closeConfirmation: () => setConfirmation(null),
+    closeConfirmation: () => {
+      // A consumed success ends this logical attempt. Uncertain/stale attempts stay cached.
+      if (session && confirmationOwner.current === session && confirmation) {
+        const signature = JSON.stringify([
+          confirmation.visit.listingId,
+          confirmation.visit.visitDate,
+          confirmation.visit.visitTimeSlot,
+        ]);
+        const attempts = sessions.get(session);
+        if (attempts?.get(signature)?.result === confirmation) attempts.delete(signature);
+      }
+      setConfirmation(null);
+    },
   };
 }

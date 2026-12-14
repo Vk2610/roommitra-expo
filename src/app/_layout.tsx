@@ -1,3 +1,5 @@
+import { messagingController } from '@/src/features/inbox/messagingController';
+import { realtimeManager } from '@/src/lib/realtime/realtimeManager';
 import '@/global.css';
 
 import { useEffect } from 'react';
@@ -30,6 +32,8 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
+  useEffect(() => realtimeManager.start(), []);
+  useEffect(() => messagingController.start(), []);
   const { colorScheme } = useColorScheme();
   const isAuthenticated = useAuthStore(state => state.isAuthenticated);
   const isGuest = useAuthStore(state => state.isGuest);

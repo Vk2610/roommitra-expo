@@ -1,3 +1,5 @@
+import { readVisit } from '../rooms/visitApi';
+import type { HistoryMessage } from './types';
 import { router } from 'expo-router';
 import { graphqlRequest, GraphQLApiError, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
@@ -59,7 +61,45 @@ async function request<T>(query: string, variables: object): Promise<T> {
     throw e;
   }
 }
+export const CONVERSATION_MESSAGES_QUERY = `query ConversationMessages($conversationId: ID!, $limit: Int) { conversationMessages(conversationId: $conversationId, limit: $limit) { id conversationId senderUserId senderType body isRead createdAt visitCard { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt } } }`;
 export const inboxApi = {
+  async messages(conversationId: string, limit = 50): Promise<HistoryMessage[]> {
+    if (!isMessListingId(conversationId) || !Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new Error('Invalid conversation or history limit.');
+    const d = await request<{ conversationMessages: unknown }>(CONVERSATION_MESSAGES_QUERY, {
+      conversationId,
+      limit,
+    });
+    if (!Array.isArray(d?.conversationMessages)) throw new Error('Invalid message collection.');
+    const rows = d.conversationMessages.map((v: HistoryMessage) => {
+      if (
+        !v ||
+        !isMessListingId(v.id) ||
+        v.conversationId !== conversationId ||
+        !['USER', 'SYSTEM'].includes(v.senderType) ||
+        typeof v.body !== 'string' ||
+        typeof v.isRead !== 'boolean' ||
+        typeof v.createdAt !== 'string' ||
+        !Number.isFinite(Date.parse(v.createdAt)) ||
+        (v.senderType === 'USER' ? !isMessListingId(v.senderUserId) : v.senderUserId !== null)
+      )
+        throw new Error('Invalid message response.');
+      let visitCard = null;
+      if (v.visitCard != null) {
+        try {
+          visitCard = readVisit(v.visitCard);
+        } catch {
+          /* Malformed optional cards remain informational system text. */
+        }
+      }
+      return { ...v, visitCard };
+    });
+    if (new Set(rows.map((v) => v.id)).size !== rows.length)
+      throw new Error('Duplicate message IDs.');
+    return rows.sort(
+      (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id)
+    );
+  },
   async list(): Promise<Conversation[]> {
     const d = await request<{ inboxConversations: unknown }>(INBOX_CONVERSATIONS_QUERY, {
       tab: 'ALL',

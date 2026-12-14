@@ -18,7 +18,9 @@ export interface MockMessage {
   senderId: string;
   text: string;
   read: boolean;
+  readByUserIds?: string[];
   createdAt: string;
+  clientMessageId?: string;
   senderType?: 'USER' | 'SYSTEM';
   visitCard?: VisitRequest;
 }

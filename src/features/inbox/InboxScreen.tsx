@@ -4,7 +4,6 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -125,37 +124,32 @@ export const InboxScreen: React.FC<InboxScreenProps> = ({
           <Pressable
             onPress={onPressAlerts}
             disabled={!onPressAlerts}
-            style={({ pressed }) => [
+            style={[
               styles.alertsBtn,
               !onPressAlerts && styles.alertsBtnMuted,
-              pressed && onPressAlerts && styles.pressed,
             ]}
             accessibilityRole="button"
             accessibilityLabel={`Alerts (${unreadAlertsCount})`}
             accessibilityState={{ disabled: !onPressAlerts }}
           >
-            <BellIcon size={13} color={gray[800]} />
-            <Text style={styles.alertsBtnText}>Alerts ({unreadAlertsCount})</Text>
+            <View style={styles.alertsBtnContent}>
+              <BellIcon size={13} color={gray[800]} />
+              <Text style={styles.alertsBtnText}>Alerts ({unreadAlertsCount})</Text>
+            </View>
           </Pressable>
         </View>
 
         {/* Filter Tabs */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabsRow}
-          accessibilityRole="tablist"
-        >
+        <View style={styles.tabsRow} accessibilityRole="tablist">
           {tabs.map((tab) => {
             const isActive = activeTab === tab.key;
             return (
               <Pressable
                 key={tab.key}
                 onPress={() => onTabChange(tab.key)}
-                style={({ pressed }) => [
+                style={[
                   styles.tabPill,
                   isActive ? styles.tabPillActive : styles.tabPillInactive,
-                  pressed && styles.pressed,
                 ]}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
@@ -171,7 +165,7 @@ export const InboxScreen: React.FC<InboxScreenProps> = ({
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
       </View>
 
       {/* Conversations List & States */}
@@ -304,10 +298,14 @@ const styles = StyleSheet.create({
     backgroundColor: gray[50],
     borderWidth: 1,
     borderColor: gray[300],
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  alertsBtnContent: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    flexShrink: 0,
   },
   alertsBtnMuted: {
     opacity: 0.75,
@@ -319,6 +317,8 @@ const styles = StyleSheet.create({
   },
   tabsRow: {
     paddingHorizontal: 16,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     alignItems: 'center',
   },
@@ -329,6 +329,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   tabPillActive: {
     backgroundColor: gray[900],

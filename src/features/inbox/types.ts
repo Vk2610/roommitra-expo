@@ -11,3 +11,5 @@ export interface Conversation {
   lastMessagePreview: string | null;
   lastMessageAt: string;
 }
+
+export interface HistoryMessage { id:string; conversationId:string; senderUserId:string|null; senderType:'USER'|'SYSTEM'; body:string; visitCard:import('../rooms/visitTypes').VisitRequest|null; isRead:boolean; createdAt:string }

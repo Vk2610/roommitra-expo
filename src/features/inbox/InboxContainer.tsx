@@ -1,11 +1,11 @@
+import { refreshMessagingInbox } from './messagingController';
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
-import { Redirect, useFocusEffect } from 'expo-router';
+import { AppState } from 'react-native';
+import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useAuthStore } from '@/src/store/authStore';
 import { useAlertBannerStore } from '@/src/store/alertBannerStore';
 import { useVisitsRevision } from '../rooms/visitsResource';
 import { InboxScreen, type InboxFilterTab } from './InboxScreen';
-import { inboxApi } from './inboxApi';
 import { useInboxResource } from './inboxResource';
 import { toInboxItem } from './inboxMapping';
 import type { Conversation } from './types';
@@ -14,6 +14,7 @@ export function InboxContainer() {
     auth = useAuthStore((s) => s.isAuthenticated),
     revision = useInboxResource((s) => s.revision),
     visitsRevision = useVisitsRevision((s) => s.revision);
+  const sharedInbox = useInboxResource((s) => s.collection);
   const [tab, setTab] = useState<InboxFilterTab>('ALL'),
     [state, setState] = useState<{ owner: typeof owner; rows: Conversation[] }>({
       owner,
@@ -42,7 +43,7 @@ export function InboxContainer() {
       else setLoading(true);
       setError(null);
       try {
-        const rows = await inboxApi.list();
+        const rows = await refreshMessagingInbox(owner);
         if (!valid()) return;
         setState({ owner, rows });
         useAlertBannerStore
@@ -77,7 +78,8 @@ export function InboxContainer() {
     }, [load, revision, visitsRevision])
   );
   if (!auth || !owner) return <Redirect href="/login" />;
-  const rows = state.owner === owner ? state.rows : [],
+  const rows =
+      sharedInbox?.owner === owner ? sharedInbox.rows : state.owner === owner ? state.rows : [],
     visitRows = rows.filter((c) => c.hasVisitRequest),
     chatRows = rows.filter((c) => !c.hasVisitRequest);
   return (
@@ -99,10 +101,7 @@ export function InboxContainer() {
         const c = rows.find((c) => c.id === item.conversationId);
         if (c) {
           useInboxResource.getState().select(owner, c);
-          Alert.alert(
-            'Chat unavailable',
-            'This conversation is saved for the upcoming Chat Thread integration. Messaging is not available yet.'
-          );
+          router.push({ pathname: '/chat/[id]', params: { id: c.id } });
         }
       }}
     />

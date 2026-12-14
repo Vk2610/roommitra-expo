@@ -12,6 +12,7 @@
   "dependencies": {
     "@rn-primitives/portal": "~1.4.0",
     "@rn-primitives/slot": "^1.5.2",
+    "@stomp/stompjs": "7.5.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "expo": "^58.1.1",

@@ -54,88 +54,94 @@ export const ConversationCard: React.FC<ConversationCardProps> = ({
     <Pressable
       disabled={disabled}
       onPress={() => onPress(conversation)}
-      style={({ pressed }) => [
+      style={[
         styles.card,
         hasUnread && styles.cardUnread,
         disabled && styles.cardDisabled,
-        pressed && !disabled && styles.pressed,
       ]}
       accessibilityRole="button"
       accessibilityLabel={`Conversation with ${conversation.participantName} about ${conversation.propertyTitle}`}
       accessibilityState={{ disabled }}
     >
-      {/* Avatar */}
-      {conversation.hasVisitRequest ? (
-        <View style={[styles.avatar, styles.avatarDark]}>
-          <Clock size={18} color={gray.white} strokeWidth={2.1} />
+      <View style={styles.cardRow}>
+        {/* Avatar */}
+        <View style={styles.avatarWrap}>
+          {conversation.hasVisitRequest ? (
+            <View style={[styles.avatar, styles.avatarDark]}>
+              <Clock size={18} color={gray.white} strokeWidth={2.1} />
+            </View>
+          ) : conversation.participantImageUrl ? (
+            <PublicImage
+              uri={conversation.participantImageUrl}
+              width={44}
+              height={44}
+              borderRadius={22}
+              variant="avatar"
+              resizeMode="cover"
+              accessibilityLabel={conversation.participantName}
+            />
+          ) : (
+            <View style={[styles.avatar, styles.avatarNeutral]}>
+              <Text style={styles.avatarInitials}>
+                {getParticipantInitials(conversation.participantName)}
+              </Text>
+            </View>
+          )}
         </View>
-      ) : conversation.participantImageUrl ? (
-        <PublicImage
-          uri={conversation.participantImageUrl}
-          width={44}
-          height={44}
-          borderRadius={22}
-          variant="avatar"
-          resizeMode="cover"
-          accessibilityLabel={conversation.participantName}
-        />
-      ) : (
-        <View style={[styles.avatar, styles.avatarNeutral]}>
-          <Text style={styles.avatarInitials}>
-            {getParticipantInitials(conversation.participantName)}
-          </Text>
-        </View>
-      )}
 
-      {/* Conversation Info */}
-      <View style={styles.content}>
-        <View style={styles.topRow}>
-          <Text style={[styles.name, hasUnread && styles.nameUnread]} numberOfLines={1}>
-            {conversation.participantName}
-          </Text>
-          {conversation.lastMessageTime ? (
-            <Text style={styles.time} numberOfLines={1}>
-              {conversation.lastMessageTime}
+        {/* Conversation Info */}
+        <View style={styles.content}>
+          <View style={styles.topRow}>
+            <Text style={[styles.name, hasUnread && styles.nameUnread]} numberOfLines={1}>
+              {conversation.participantName}
+            </Text>
+            {conversation.lastMessageTime ? (
+              <Text style={styles.time} numberOfLines={1}>
+                {conversation.lastMessageTime}
+              </Text>
+            ) : null}
+          </View>
+
+          {subtitle ? (
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {subtitle}
             </Text>
           ) : null}
+
+          {previewText || hasUnread ? (
+            <View style={styles.previewRow}>
+              <Text
+                style={[styles.preview, hasUnread && styles.previewUnread]}
+                numberOfLines={1}
+              >
+                {previewText}
+              </Text>
+
+              {hasUnread ? (
+                <View style={styles.unreadBadge}>
+                  <Text style={styles.unreadBadgeText}>{unreadLabel}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </View>
-
-        {subtitle ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
-            {subtitle}
-          </Text>
-        ) : null}
-
-        {previewText ? (
-          <Text
-            style={[styles.preview, hasUnread && styles.previewUnread]}
-            numberOfLines={1}
-          >
-            {previewText}
-          </Text>
-        ) : null}
       </View>
-
-      {/* Unread Count Badge */}
-      {hasUnread ? (
-        <View style={styles.unreadBadge}>
-          <Text style={styles.unreadBadgeText}>{unreadLabel}</Text>
-        </View>
-      ) : null}
     </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
     padding: 14,
     borderRadius: radii.lg,
     backgroundColor: gray.white,
     borderWidth: 1,
     borderColor: gray[200],
+  },
+  cardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   cardUnread: {
     borderColor: gray[900],
@@ -143,13 +149,18 @@ const styles = StyleSheet.create({
   cardDisabled: {
     opacity: 0.5,
   },
+  avatarWrap: {
+    width: 44,
+    height: 44,
+    flexShrink: 0,
+    flexGrow: 0,
+  },
   avatar: {
     width: 44,
     height: 44,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
   },
   avatarDark: {
     backgroundColor: gray[900],
@@ -175,6 +186,7 @@ const styles = StyleSheet.create({
   },
   name: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13.5,
     fontWeight: '600',
     color: gray[900],
@@ -193,11 +205,19 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: gray[500],
   },
+  previewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 2,
+  },
   preview: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '400',
     color: gray[700],
-    marginTop: 1,
   },
   previewUnread: {
     fontWeight: '600',
@@ -212,14 +232,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+    flexGrow: 0,
+    alignSelf: 'center',
   },
   unreadBadgeText: {
     fontSize: 10,
     fontWeight: '700',
     color: gray.white,
-  },
-  pressed: {
-    opacity: 0.82,
+    textAlign: 'center',
   },
 });
 

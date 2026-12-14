@@ -7,7 +7,7 @@ import type { MockSeed } from './mockTypes';
 import { mockData } from './mockData';
 import { mockConfig, requireMockMode } from './mockConfig';
 import { mockTokens } from './mockAuth';
-import { mockMessages, recordMockSystemMessage, resetMockMessages } from './mockMessaging';
+import { bindMockMessaging, isMockMessageRead, markMockMessagesRead, recordMockSystemMessage, resetMockMessages } from './mockMessaging';
 import type {
   CreateMessInput,
   CreatedMessListing,
@@ -39,6 +39,7 @@ const idempotency = new Map<string, { signature: string; result: ApiRoom }>();
 const messIdempotency = new Map<string, { ownerId: string; signature: string; result: CreatedMessListing }>();
 const enquiryIdempotency = new Map<string, { ownerId: string; signature: string; result: MessEnquiry }>();
 const bookingKeys = new Map<string, { owner: string; signature: string; result: VisitBookingPayload }>();
+const chatKeys=new Map<string,{owner:string;signature:string;message:import('./mockTypes').MockMessage}>();
 const selectedImages = new Map<string, string>();
 const billTokens = new Map<string, number>();
 const passwords = new Map<string, string>();
@@ -91,6 +92,8 @@ export async function mockDelay(
   requestEpoch = mockTokens.epoch()
 ): Promise<boolean> {
   requireMockMode();
+  db();
+  const requestUserId = activeUserId;
   const requestGeneration = generation;
   const scenario =
     !mockConfig.operations.length || mockConfig.operations.includes(operation)
@@ -102,7 +105,8 @@ export async function mockDelay(
   requireMockMode();
   if (requestGeneration !== generation)
     throw new MockApiError('Mock data was reset. Retry.', 'INTERNAL_ERROR');
-  if (requestEpoch !== mockTokens.epoch()) fail('INTERNAL_ERROR', 'Mock session changed. Retry.');
+  if (requestEpoch !== mockTokens.epoch() || requestUserId !== activeUserId)
+    fail('INTERNAL_ERROR', 'Mock session changed. Retry.');
   if (scenario === 'network')
     throw new MockApiError('Simulated network failure.', 'NETWORK_ERROR', 0, true);
   if (scenario === 'validation') fail('VALIDATION_ERROR', 'Simulated validation failure.');
@@ -121,6 +125,7 @@ export function resetMockDatabase(): void {
   nextId = 1000;
   idempotency.clear();
   bookingKeys.clear();
+  chatKeys.clear();
   messIdempotency.clear();
   enquiryIdempotency.clear();
   selectedImages.clear();
@@ -462,9 +467,9 @@ function enquireMess(raw: MessEnquiryVariables): MessEnquiry {
 }
 
 function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
- try { validateBooking(input); } catch(error) { fail('VALIDATION_ERROR', error instanceof Error ? error.message : 'Invalid booking.'); }
- const data=db(), user=currentUser(), signature=JSON.stringify(input), previous=bookingKeys.get(input.idempotencyKey);
+ const data=db(), user=currentUser(), signature=JSON.stringify([input.listingId,input.visitDate,input.visitTimeSlot,input.idempotencyKey]), previous=bookingKeys.get(input.idempotencyKey);
  if(previous){if(previous.owner!==user.id||previous.signature!==signature)fail('DUPLICATE_REQUEST','Booking key is already in use.');return clone(previous.result);}
+ try { validateBooking(input); } catch(error) { fail('VALIDATION_ERROR', error instanceof Error ? error.message : 'Invalid booking.'); }
  const room=data.rooms.find(item=>item.id===input.listingId);if(!room)fail('NOT_FOUND','Room listing unavailable.');
  const owner=data.roomOwners[room.id];
  validate(owner!==user.id,'You cannot book your own listing.');
@@ -476,8 +481,8 @@ function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
  const now=new Date().toISOString();
  const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,createdAt:now,updatedAt:now};
  const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
- const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:visit,read:false,createdAt:now};
- data.visits.push(visit);data.messages.push(message);recordMockSystemMessage(message);
+ const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:clone(visit),read:false,createdAt:now};
+ data.visits.push(visit);recordMockSystemMessage(message);
  data.notifications.push({id:uuid(),userId:owner,title:'Visit request received',read:false,createdAt:now});
  bookingKeys.set(input.idempotencyKey,{owner:user.id,signature,result:clone(result)});return result;
 }
@@ -495,19 +500,19 @@ function updateMockVisit(visitId: unknown, action: unknown, cancel = false) {
  const latest=data.visits.filter(v=>v.listingId===visit.listingId&&v.visitorUserId===visit.visitorUserId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id))[0];
  conversation.hasVisitRequest=true;conversation.visitStatus=latest.status;
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:`Visit status: ${visit.status}`,visitCard:clone(visit),read:false,createdAt:visit.updatedAt};
- data.messages.push(message);recordMockSystemMessage(message);
+ recordMockSystemMessage(message);
  return clone(visit);
 }
 
 function inboxMockRows() {
  const data=db(), user=currentUser();
- const messages=[...new Map([...data.messages,...mockMessages()].map(m=>[m.id,m])).values()];
+ const messages=data.messages;
  return data.conversations.filter(c=>c.participantIds.includes(user.id)).map(c=>{
  const room=data.rooms.find(r=>r.id===c.listingId);if(!room)fail('INTERNAL_ERROR','Conversation listing unavailable.');
  const counterpart=data.users.find(u=>u.id===c.participantIds.find(id=>id!==user.id));if(!counterpart)fail('INTERNAL_ERROR','Conversation participant unavailable.');
  const history=messages.filter(m=>m.conversationId===c.id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
  const visits=data.visits.filter(v=>v.listingId===c.listingId&&c.participantIds.includes(v.visitorUserId)&&c.participantIds.includes(v.listerUserId)).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||b.id.localeCompare(a.id));
- const latest=history[0];return {id:c.id,listingId:c.listingId,propertyTitle:room.title,locality:room.locality,counterpartName:counterpart.name,hasVisitRequest:visits.length>0||c.hasVisitRequest===true,visitStatus:visits[0]?.status??c.visitStatus??null,unreadCount:history.filter(m=>!m.read&&(m.senderType==='SYSTEM'||!m.senderId||m.senderId!==user.id)).length,lastMessagePreview:latest?latest.text.length>100?latest.text.slice(0,97)+'...':latest.text:null,lastMessageAt:latest?.createdAt??c.createdAt??room.createdAt};
+ const latest=history[0];return {id:c.id,listingId:c.listingId,propertyTitle:room.title,locality:room.locality,counterpartName:counterpart.name,hasVisitRequest:visits.length>0||c.hasVisitRequest===true,visitStatus:visits[0]?.status??c.visitStatus??null,unreadCount:history.filter(m=>!isMockMessageRead(m,user.id)&&(m.senderType==='SYSTEM'||!m.senderId||m.senderId!==user.id)).length,lastMessagePreview:latest?latest.text.length>100?latest.text.slice(0,97)+'...':latest.text:null,lastMessageAt:latest?.createdAt??c.createdAt??room.createdAt};
  }).sort((a,b)=>b.lastMessageAt.localeCompare(a.lastMessageAt)||a.id.localeCompare(b.id));
 }
 function startMockConversation(listingId:unknown){
@@ -810,6 +815,15 @@ export async function mockGraphql(
       result = savedRoom(room);
       break;
     }
+    case 'conversationMessages': {
+      validate(isUuid(v.conversationId),'Valid conversation UUID required.');
+      const conversation=data.conversations.find(c=>c.id===v.conversationId);
+      if(!conversation)fail('NOT_FOUND','Conversation unavailable.');
+      if(!conversation.participantIds.includes(currentUser().id))fail('FORBIDDEN','Conversation access denied.');
+      validate(v.limit==null||typeof v.limit==='number'&&Number.isInteger(v.limit),'Invalid history limit.');
+      const limit=typeof v.limit==='number'&&v.limit>0?Math.min(100,v.limit):50;
+      result=empty?[]:data.messages.filter(m=>m.conversationId===v.conversationId).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id)).slice(-limit).map(m=>({id:m.id,conversationId:m.conversationId,senderUserId:m.senderType==='SYSTEM'||!m.senderId?null:m.senderId,senderType:m.senderType??'USER',body:m.text,isRead:isMockMessageRead(m,currentUser().id),createdAt:m.createdAt,visitCard:m.visitCard?clone(m.visitCard):null}));break;
+    }
     case 'inboxConversations': {
       validate(v.tab==null||['ALL','VISITS','CHATS'].includes(String(v.tab)),'Invalid Inbox tab.');
       result=empty?[]:inboxMockRows().filter(c=>v.tab==='VISITS'?c.hasVisitRequest:v.tab==='CHATS'?!c.hasVisitRequest:true);break;
@@ -988,3 +1002,33 @@ export async function mockUpload(
   });
   return plural ? { count: photos.length, photos } : photos[0];
 }
+
+export async function mockRealtimePublish(destination:'/app/chat.send'|'/app/chat.read',payload:{conversationId:string;body?:string;clientMessageId?:string;upToMessageId?:string|null},requestEpoch=mockTokens.epoch()): Promise<{message?:import('../lib/realtime/realtimeTypes').MessageEvent;receipt?:import('../lib/realtime/realtimeTypes').ReadReceiptEvent;duplicate?:boolean}> {
+ requireMockMode();db();validate(['/app/chat.send','/app/chat.read'].includes(destination),'Unsupported mock realtime destination.');const empty=await mockDelay(destination,requestEpoch);
+ const scenario=!mockConfig.operations.length||mockConfig.operations.includes(destination)?mockConfig.scenario:'success';
+ if(scenario==='transport-interruption')throw new MockApiError('Simulated transport interruption.','NETWORK_ERROR',0,true);
+ if(!mockTokens.access())fail('UNAUTHENTICATED','Mock session expired.');
+ const data=db(),user=currentUser(),conversation=data.conversations.find(c=>c.id===payload.conversationId);
+ if(!conversation)fail('NOT_FOUND','Conversation unavailable.');
+ if(!conversation.participantIds.includes(user.id))fail('FORBIDDEN','Conversation access denied.');
+ if(empty)return {};
+ const all=data.messages;
+ if(destination==='/app/chat.send'){
+ validate(typeof payload.body==='string'&&payload.body.trim().length>0&&payload.body.length<=1000,'Message must contain 1 to 1000 characters.');
+ validate(isUuid(payload.clientMessageId),'Valid client message UUID required.');
+ const signature=JSON.stringify([payload.conversationId,payload.body]);const previous=chatKeys.get(payload.clientMessageId);
+ if(previous&&(previous.owner!==user.id||previous.signature!==signature))fail('DUPLICATE_REQUEST','Message key conflict.');
+ const m=(previous?data.messages.find(m=>m.id===previous.message.id)??previous.message:undefined)??{id:uuid(),conversationId:conversation.id,senderId:user.id,senderType:'USER' as const,text:payload.body.trim(),read:false,createdAt:new Date().toISOString(),clientMessageId:payload.clientMessageId};
+ if(!previous){recordMockSystemMessage(m,false);chatKeys.set(payload.clientMessageId,{owner:user.id,signature,message:m});}
+ if(scenario==='unconfirmed')return {};
+ return {duplicate:scenario==='duplicate-event',message:{id:m.id,conversationId:m.conversationId,senderUserId:m.senderId,senderType:'USER' as const,body:m.text,isRead:m.read,createdAt:m.createdAt,clientMessageId:m.clientMessageId,visitCard:null}};
+ }
+ const marker=payload.upToMessageId==null?null:all.find(m=>m.id===payload.upToMessageId&&m.conversationId===conversation.id);
+ validate(payload.upToMessageId==null||marker,'Read marker unavailable.');
+ const ids=all.filter(m=>m.conversationId===conversation.id&&!isMockMessageRead(m,user.id)&&(m.senderType==='SYSTEM'||m.senderId!==user.id)&&(!marker||Date.parse(m.createdAt)<=Date.parse(marker.createdAt))).map(m=>m.id);
+ markMockMessagesRead(ids,user.id);
+ return {receipt:ids.length?{conversationId:conversation.id,readByUserId:user.id,upToMessageId:payload.upToMessageId??null,readCount:ids.length,readAt:new Date().toISOString()}:undefined};
+}
+
+// All adapters read/write the same in-memory database; no auth or schema changes.
+bindMockMessaging({messages:()=>db().messages,conversations:()=>db().conversations,nextId:uuid,session:()=>{requireMockMode();if(!mockTokens.access())fail('UNAUTHENTICATED','Mock session expired.');return {userId:currentUser().id,epoch:mockTokens.epoch()};}});
