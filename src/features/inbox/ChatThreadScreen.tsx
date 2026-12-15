@@ -283,7 +283,7 @@ export const ChatThreadScreen: React.FC<ChatThreadScreenProps> = ({
       {/* Keyboard-Safe Thread + Composer */}
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <FlatList
           data={!isInitialLoading && !hasBlockingError ? items : []}
           keyExtractor={(item) => item.id}

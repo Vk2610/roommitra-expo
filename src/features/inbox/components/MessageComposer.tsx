@@ -68,11 +68,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         <Pressable
           disabled={isSendDisabled}
           onPress={onSend}
-          style={({ pressed }) => [
-            styles.sendBtn,
-            isSendDisabled && styles.sendBtnDisabled,
-            pressed && !isSendDisabled && styles.pressed,
-          ]}
+          style={[styles.sendBtn, isSendDisabled && styles.sendBtnDisabled]}
           accessibilityRole="button"
           accessibilityLabel="Send message"
           accessibilityState={{
@@ -80,11 +76,13 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
             busy: sending,
           }}
         >
-          {sending ? (
-            <ActivityIndicator size="small" color={gray.white} />
-          ) : (
-            <Send size={16} color={gray.white} />
-          )}
+          <View style={styles.sendBtnInner}>
+            {sending ? (
+              <ActivityIndicator size="small" color={gray.white} />
+            ) : (
+              <Send size={16} color={gray.white} />
+            )}
+          </View>
         </Pressable>
       </View>
     </View>
@@ -164,11 +162,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
+  sendBtnInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sendBtnDisabled: {
     backgroundColor: gray[300],
-  },
-  pressed: {
-    opacity: 0.82,
   },
 });
 

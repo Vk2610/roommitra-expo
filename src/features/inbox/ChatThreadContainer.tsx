@@ -256,6 +256,12 @@ export function ChatThreadContainer() {
         unavailable={!isMessListingId(id)}
         hasOlderMessages={false}
         composerValue={messaging.owner === owner ? (messaging.drafts[id] ?? '') : ''}
+        sendingMessage={
+          messaging.owner === owner &&
+          Object.values(messaging.pending).some(
+            (p) => p.conversationId === id && p.state === 'SENDING'
+          )
+        }
         composerDisabled={!current?.conversation || connection.state !== 'CONNECTED'}
         composerError={
           messaging.error ??
@@ -266,7 +272,14 @@ export function ChatThreadContainer() {
         composerMaxLength={1000}
         onComposerChange={(text) => messagingController.draft(owner, id, text)}
         onSendMessage={() => {
-          if (current?.conversation) void messagingController.send(owner, id);
+          const isSending =
+            messaging.owner === owner &&
+            Object.values(messaging.pending).some(
+              (p) => p.conversationId === id && p.state === 'SENDING'
+            );
+          if (current?.conversation && owner && !isSending) {
+            void messagingController.send(owner, id);
+          }
         }}
         onRetryMessage={(message) => {
           if (message.id.startsWith('local:'))
