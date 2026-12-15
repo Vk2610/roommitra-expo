@@ -89,6 +89,7 @@ function shouldDeliverMockNotification(userId: string, type: NotificationType): 
     case 'VISIT_REQUEST':
     case 'VISIT_CONFIRMED':
     case 'VISIT_RESPONSE':
+    case 'VISIT_FOLLOWUP':
     case 'NEW_MESSAGE':
       return prefs.inquiryAlertsEnabled;
     case 'LISTING_UPDATED':
@@ -99,14 +100,16 @@ function shouldDeliverMockNotification(userId: string, type: NotificationType): 
   }
 }
 export function pushMockNotification(
-  entry: import('../features/notifications/notificationApi').Notification & { userId: string }
+  entry: Omit<import('../features/notifications/notificationApi').Notification, 'visitId'> &
+    { visitId?: string | null; userId: string }
 ): void {
   requireMockMode();
   const data = db();
   if (!shouldDeliverMockNotification(entry.userId, entry.type)) return;
   if (data.notifications.some((n) => n.id === entry.id)) return;
-  data.notifications.push(clone(entry));
-  emitMockNotification(entry);
+  const notification = { ...entry, visitId: entry.visitId ?? null };
+  data.notifications.push(clone(notification));
+  emitMockNotification(notification);
 }
 function emptyMockReviewSummary(): ReviewSummaryResult {
   return {
@@ -862,7 +865,7 @@ function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
  const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:clone(visit),read:false,createdAt:now};
  data.visits.push(visit);recordMockSystemMessage(message);
- pushMockNotification({id:uuid(),userId:owner,audience:'LISTER',type:'VISIT_REQUEST',title:'Visit request received',body:`${user.name} requested a visit for ${input.visitDate}.`,listingId:room.id,conversationId:conversation.id,isRead:false,createdAt:now});
+ pushMockNotification({id:uuid(),userId:owner,audience:'LISTER',type:'VISIT_REQUEST',title:'Visit request received',body:`${user.name} requested a visit for ${input.visitDate}.`,listingId:room.id,conversationId:conversation.id,visitId:visit.id,isRead:false,createdAt:now});
  bookingKeys.set(input.idempotencyKey,{owner:user.id,signature,result:clone(result)});return result;
 }
 
