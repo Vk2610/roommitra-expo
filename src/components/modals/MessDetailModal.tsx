@@ -191,11 +191,6 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
                 key={detail.data.id}
                 mess={detail.data}
                 reviewsState={reviewsState}
-                onPressEnquire={() => {
-                  dismissReport();
-                  setEnquiryToast(null);
-                  setEnquirySheetOpen(true);
-                }}
                 onPressReportMess={() => {
                   if (!detail.data) return;
                   openReportModal('MESS_LISTING', detail.data.id, detail.data.name);
@@ -206,6 +201,23 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
               />
             ) : null}
           </ScrollView>
+          {detail.data && !detail.loading && !detail.error ? (
+            <View style={styles.modalFooter}>
+              <Pressable
+                style={[styles.cta]}
+                onPress={() => {
+                  dismissReport();
+                  setEnquiryToast(null);
+                  setEnquirySheetOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Enquire Tiffin / Trial Meal">
+                <View>
+                  <Text style={styles.ctaText}>Enquire Tiffin / Trial Meal</Text>
+                </View>
+              </Pressable>
+            </View>
+          ) : null}
         </Pressable>
       </Pressable>
 
@@ -290,10 +302,9 @@ export const MessDetailModal: React.FC<MessDetailModalProps> = (props) => {
 const MessDetailContent: React.FC<{
   mess: MessDetailListing;
   reviewsState: ReturnType<typeof useReviews>;
-  onPressEnquire: () => void;
   onPressReportMess: () => void;
   onReportReview: (review: ReviewListItem) => void;
-}> = ({ mess, reviewsState, onPressEnquire, onPressReportMess, onReportReview }) => {
+}> = ({ mess, reviewsState, onPressReportMess, onReportReview }) => {
   const [idx, setIdx] = useState(0);
   const [callError, setCallError] = useState<string | null>(null);
   const photos = mess.photos;
@@ -423,13 +434,6 @@ const MessDetailContent: React.FC<{
           </>
         ) : null}
         <Pressable
-          style={styles.cta}
-          onPress={onPressEnquire}
-          accessibilityRole="button"
-          accessibilityLabel="Enquire Now">
-          <Text style={styles.ctaText}>Enquire Now</Text>
-        </Pressable>
-        <Pressable
           style={[styles.reportBtn]}
           onPress={onPressReportMess}
           accessibilityRole="button"
@@ -452,6 +456,14 @@ const styles = StyleSheet.create({
   },
   scroll: { flexShrink: 1 },
   scrollContent: { paddingBottom: 12 },
+  modalFooter: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 14,
+    borderTopWidth: 1,
+    borderTopColor: gray[100],
+    backgroundColor: gray.white,
+  },
   skeletonLine: { height: 16, borderRadius: 6, backgroundColor: gray[200], marginVertical: 5 },
   fieldLabel: { fontWeight: '700', color: gray[900] },
   toastBanner: {

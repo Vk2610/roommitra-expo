@@ -620,25 +620,39 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
       </ScrollView>
 
       {/* Sticky Bottom Action Bar */}
-      <View style={styles.stickyBar}>
-        {!currentUser || isRoomOwner === false ? (
-          <Pressable style={styles.primaryCta} onPress={booking.open}>
-            <Text style={styles.primaryCtaText}>Book Visit</Text>
-          </Pressable>
-        ) : null}
-        {!currentUser || isRoomOwner === false ? (
-          <Pressable
-            style={styles.secondaryCta}
-            disabled={enquiry.loading}
-            onPress={() => void enquiry.start()}
-            accessibilityState={{ busy: enquiry.loading }}>
-            <Text style={styles.secondaryCtaText}>
-              {enquiry.loading ? 'Opening enquiry…' : 'Message'}
+      {!currentUser || isRoomOwner === false ? (
+        <View style={styles.stickyBar}>
+          {enquiry.error ? (
+            <Text style={styles.stickyErrorText} accessibilityRole="alert">
+              {enquiry.error}
             </Text>
-          </Pressable>
-        ) : null}
-        {enquiry.error ? <Text accessibilityRole="alert">{enquiry.error}</Text> : null}
-      </View>
+          ) : null}
+          <View style={styles.stickyRow}>
+            <Pressable
+              style={[styles.primaryCta]}
+              onPress={booking.open}
+              accessibilityRole="button"
+              accessibilityLabel="Book Visit">
+              <View>
+                <Text style={styles.primaryCtaText}>Book Visit</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              style={[styles.secondaryCta, enquiry.loading && styles.ctaDisabled]}
+              disabled={enquiry.loading}
+              onPress={() => void enquiry.start()}
+              accessibilityRole="button"
+              accessibilityLabel="Message"
+              accessibilityState={{ busy: enquiry.loading, disabled: enquiry.loading }}>
+              <View>
+                <Text style={styles.secondaryCtaText}>
+                  {enquiry.loading ? 'Opening enquiry…' : 'Message'}
+                </Text>
+              </View>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       <ScheduleVisitSheet
         visible={booking.visible}
         property={{
@@ -1021,14 +1035,24 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
   stickyBar: {
-    flexDirection: 'row',
-    gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
     borderColor: gray[200],
     backgroundColor: gray.white,
+    gap: 8,
   },
+  stickyRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  stickyErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: gray[900],
+    textAlign: 'center',
+  },
+  ctaDisabled: { opacity: 0.6 },
   primaryCta: {
     flex: 1,
     height: 44,
