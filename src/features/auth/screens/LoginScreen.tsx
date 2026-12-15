@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Lock, Mail } from 'lucide-react-native';
@@ -76,8 +77,9 @@ export const LoginScreen: React.FC = () => {
     setSessionNotice(null);
     setLoading(true);
     try {
+      const revision = getSessionRevision();
       const payload = await authApi.login(normalizedEmail, password);
-      await applyAuthPayload(payload);
+      await applyAuthPayload(payload, { expectedSessionRevision: revision });
       router.replace('/');
     } catch (err) {
       if (isGraphQLApiError(err)) {

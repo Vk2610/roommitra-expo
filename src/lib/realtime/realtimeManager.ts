@@ -1,10 +1,10 @@
 import { AppState } from 'react-native';
-import { router } from 'expo-router';
+import { GraphQLApiError, recoverAuthentication } from '../graphqlClient';
 import type { Client, StompSubscription } from '@stomp/stompjs';
 import { create } from 'zustand';
 import { useAuthStore } from '@/src/store/authStore';
 import { registerSensitiveDraftClear } from '../mediaPickers';
-import { tokenStorage, subscribeTokenChanges } from '../tokenStorage';
+import { getSessionRevision, tokenStorage, subscribeTokenChanges } from '../tokenStorage';
 import { isMockMode, assertRealSessionSafe, mockSessionEpoch } from '@/src/mocks/mockConfig';
 import { useInboxResource } from '@/src/features/inbox/inboxResource';
 import { useChatRevision } from '@/src/features/inbox/chatResource';
@@ -72,10 +72,9 @@ function disconnect() {
 function authFailure(owner: object, epoch: number) {
   if (epoch !== generation || useAuthStore.getState().user !== owner) return;
   void disconnect();
-  void useAuthStore
-    .getState()
-    .clearSessionLocal()
-    .finally(() => router.replace('/login'));
+  recoverAuthentication(new GraphQLApiError('Your session expired. Please log in again.', {
+    errorCode: 'UNAUTHENTICATED', sessionRevision: getSessionRevision(),
+  }));
 }
 function deliver<K extends keyof RealtimeEvents>(
   channel: K,

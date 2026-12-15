@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Lock, Mail, Phone, User } from 'lucide-react-native';
@@ -68,6 +69,7 @@ export const RegisterScreen: React.FC = () => {
     setDuplicateEmail(false);
     setLoading(true);
     try {
+      const revision = getSessionRevision();
       const payload = await authApi.register({
         name: trimmedName,
         email: normalizedEmail,
@@ -76,7 +78,7 @@ export const RegisterScreen: React.FC = () => {
       });
 
       const needsVerification = !payload.user.phoneVerified;
-      await applyAuthPayload(payload, { requirePhoneVerification: needsVerification });
+      await applyAuthPayload(payload, { requirePhoneVerification: needsVerification, expectedSessionRevision: revision });
 
       if (needsVerification) {
         router.replace('/verify-otp');

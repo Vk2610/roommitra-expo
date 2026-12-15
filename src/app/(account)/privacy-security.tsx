@@ -25,7 +25,7 @@ export default function PrivacySecurityScreen() {
       const deleted = await deleteAccount(deleteReason.trim() || undefined);
       if (deleted) {
         setDeleteModalVisible(false);
-        router.replace('/login');
+        if (!useAuthStore.getState().isAuthenticated) router.replace('/login');
       } else {
         setDeleteError('Could not process account deletion right now.');
       }

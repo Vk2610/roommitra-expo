@@ -1,10 +1,9 @@
 import { AppState } from 'react-native';
 import { create } from 'zustand';
-import { router } from 'expo-router';
 import { useAuthStore } from '@/src/store/authStore';
 import { useAlertBannerStore } from '@/src/store/alertBannerStore';
 import { registerSensitiveDraftClear } from '@/src/lib/mediaPickers';
-import { isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { isGraphQLApiError, isAuthenticationFailure, recoverAuthentication } from '@/src/lib/graphqlClient';
 import { realtimeManager, useRealtimeState } from '@/src/lib/realtime/realtimeManager';
 import { getActiveConversationId } from '@/src/features/inbox/messagingController';
 import {
@@ -123,12 +122,9 @@ function update(audience: NotificationAudience, patch: Partial<Collection>) {
   useNotificationResource.setState(s => ({ collections: { ...s.collections, [audience]: { ...s.collections[audience], ...patch } } }));
 }
 function authFailure(error: unknown, owner: Owner, epoch: number, useSessionEpoch = false): boolean {
-  if (!isGraphQLApiError(error) ||
-    !(error.errorCode === 'UNAUTHENTICATED' || error.errorCode === 'UNAUTHORIZED' || error.httpStatus === 401)) return false;
+  if (!isAuthenticationFailure(error)) return false;
   const stillValid = useSessionEpoch ? sessionCurrent(owner, epoch) : current(owner, epoch);
-  if (stillValid) void useAuthStore.getState().clearSessionLocal().finally(() => {
-    if (!useAuthStore.getState().isAuthenticated) router.replace('/login');
-  });
+  if (stillValid) recoverAuthentication(error);
   return true;
 }
 async function load(audience: NotificationAudience, refresh = false): Promise<void> {

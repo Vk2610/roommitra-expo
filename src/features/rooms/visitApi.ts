@@ -1,6 +1,5 @@
 import { useInboxResource } from '../inbox/inboxResource';
-import { router } from 'expo-router';
-import { graphqlRequest, GraphQLApiError, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { graphqlRequest, GraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { isMessListingId } from '../mess/types';
 import { validateBooking } from './visitValidation';
@@ -53,26 +52,7 @@ async function visitRequest<T>(query: string, variables: object): Promise<T> {
   const owner = useAuthStore.getState().user;
   if (!owner || !useAuthStore.getState().isAuthenticated)
     throw new GraphQLApiError('Please log in.', { errorCode: 'UNAUTHENTICATED' });
-  try {
-    return await graphqlRequest<T, object>(query, variables, {
-      requiresAuth: true,
-      skipUnauthenticatedHandler: true,
-    });
-  } catch (error) {
-    if (
-      isGraphQLApiError(error) &&
-      (error.httpStatus === 401 ||
-        ['UNAUTHORIZED', 'UNAUTHENTICATED'].includes(error.errorCode ?? '')) &&
-      useAuthStore.getState().user === owner
-    ) {
-      try {
-        await useAuthStore.getState().clearSessionLocal();
-      } finally {
-        router.replace('/login');
-      }
-    }
-    throw error;
-  }
+  return graphqlRequest<T, object>(query, variables, { requiresAuth: true });
 }
 function ownVisit(value: unknown, id?: string): VisitRequest {
   const visit = readVisit(value),
@@ -123,59 +103,42 @@ export const visitApi = {
   async book(input: BookVisitVariables): Promise<VisitBookingPayload> {
     validateBooking(input);
     const owner = useAuthStore.getState().user;
-    try {
-      const data = await graphqlRequest<{ bookVisit: VisitBookingPayload }, BookVisitVariables>(
-        BOOK_VISIT_MUTATION,
-        input,
-        { requiresAuth: true, skipUnauthenticatedHandler: true }
+    const data = await visitRequest<{ bookVisit: VisitBookingPayload }>(
+      BOOK_VISIT_MUTATION,
+      input
+    );
+    const result = data?.bookVisit,
+      visit = result?.visit;
+    if (
+      !result ||
+      !visit ||
+      !isMessListingId(result.conversationId) ||
+      typeof result.nextStepsMessage !== 'string' ||
+      !result.nextStepsMessage.trim() ||
+      !isMessListingId(visit.id) ||
+      visit.listingId !== input.listingId ||
+      visit.visitDate !== input.visitDate ||
+      visit.visitTimeSlot !== input.visitTimeSlot ||
+      visit.visitorUserId !== owner?.id ||
+      !isMessListingId(visit.listerUserId) ||
+      ![
+        'PENDING',
+        'CONFIRMED',
+        'ACCEPTED',
+        'RESCHEDULE_REQUESTED',
+        'CANCELLED',
+        'COMPLETED',
+      ].includes(visit.status) ||
+      !['propertyTitle', 'locality', 'visitorName'].every(
+        (key) => typeof visit[key as keyof typeof visit] === 'string'
+      ) ||
+      !Number.isFinite(Date.parse(visit.createdAt)) ||
+      !Number.isFinite(Date.parse(visit.updatedAt))
+    )
+      throw new GraphQLApiError(
+        'Booking could not be confirmed. Retry with the same selection.',
+        { errorCode: 'INTERNAL_ERROR' }
       );
-      const result = data?.bookVisit,
-        visit = result?.visit;
-      if (
-        !result ||
-        !visit ||
-        !isMessListingId(result.conversationId) ||
-        typeof result.nextStepsMessage !== 'string' ||
-        !result.nextStepsMessage.trim() ||
-        !isMessListingId(visit.id) ||
-        visit.listingId !== input.listingId ||
-        visit.visitDate !== input.visitDate ||
-        visit.visitTimeSlot !== input.visitTimeSlot ||
-        visit.visitorUserId !== owner?.id ||
-        !isMessListingId(visit.listerUserId) ||
-        ![
-          'PENDING',
-          'CONFIRMED',
-          'ACCEPTED',
-          'RESCHEDULE_REQUESTED',
-          'CANCELLED',
-          'COMPLETED',
-        ].includes(visit.status) ||
-        !['propertyTitle', 'locality', 'visitorName'].every(
-          (key) => typeof visit[key as keyof typeof visit] === 'string'
-        ) ||
-        !Number.isFinite(Date.parse(visit.createdAt)) ||
-        !Number.isFinite(Date.parse(visit.updatedAt))
-      )
-        throw new GraphQLApiError(
-          'Booking could not be confirmed. Retry with the same selection.',
-          { errorCode: 'INTERNAL_ERROR' }
-        );
-      return result;
-    } catch (error) {
-      if (
-        isGraphQLApiError(error) &&
-        (error.httpStatus === 401 ||
-          ['UNAUTHORIZED', 'UNAUTHENTICATED'].includes(error.errorCode ?? '')) &&
-        useAuthStore.getState().user === owner
-      ) {
-        try {
-          await useAuthStore.getState().clearSessionLocal();
-        } finally {
-          router.replace('/login');
-        }
-      }
-      throw error;
-    }
+    return result;
   },
 };

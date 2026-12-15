@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
@@ -8,7 +9,7 @@ import { AuthHeader } from '../components/AuthHeader';
 import { AuthLayout } from '../components/AuthLayout';
 import { OtpInput } from '../components/OtpInput';
 import { normalizeIndianPhone, validateOtp } from '../validation';
-import { isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { isGraphQLApiError, assertSessionRevision } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { gray } from '@/src/theme/colors';
 
@@ -96,9 +97,11 @@ export const VerifyOtpScreen: React.FC = () => {
     setLoading(true);
     try {
       const normalizedPhone = normalizeIndianPhone(user.phone);
+      const revision = getSessionRevision();
       const verified = await authApi.verifyPhoneOtp(normalizedPhone, otp.trim());
+      assertSessionRevision(revision);
       if (verified) {
-        setUser({ ...user, phoneVerified: true });
+        setUser({ ...user, phoneVerified: true }, revision);
         void refreshMe().catch(() => {});
         finishAndGoHome();
         return;

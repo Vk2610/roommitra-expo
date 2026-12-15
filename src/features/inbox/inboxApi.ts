@@ -1,7 +1,6 @@
 import { readVisit } from '../rooms/visitApi';
 import type { HistoryMessage } from './types';
-import { router } from 'expo-router';
-import { graphqlRequest, GraphQLApiError, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { graphqlRequest, GraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { isMessListingId } from '../mess/types';
 import type { Conversation } from './types';
@@ -41,25 +40,7 @@ function read(value: unknown): Conversation {
 async function request<T>(query: string, variables: object): Promise<T> {
   const owner = useAuthStore.getState().user;
   if (!owner || !useAuthStore.getState().isAuthenticated) throw new Error('Please log in.');
-  try {
-    return await graphqlRequest<T, object>(query, variables, {
-      requiresAuth: true,
-      skipUnauthenticatedHandler: true,
-    });
-  } catch (e) {
-    if (
-      isGraphQLApiError(e) &&
-      (e.httpStatus === 401 || ['UNAUTHENTICATED', 'UNAUTHORIZED'].includes(e.errorCode ?? '')) &&
-      useAuthStore.getState().user === owner
-    ) {
-      try {
-        await useAuthStore.getState().clearSessionLocal();
-      } finally {
-        router.replace('/login');
-      }
-    }
-    throw e;
-  }
+  return graphqlRequest<T, object>(query, variables, { requiresAuth: true });
 }
 export const CONVERSATION_MESSAGES_QUERY = `query ConversationMessages($conversationId: ID!, $limit: Int) { conversationMessages(conversationId: $conversationId, limit: $limit) { id conversationId senderUserId senderType body isRead createdAt visitCard { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt } } }`;
 export const inboxApi = {

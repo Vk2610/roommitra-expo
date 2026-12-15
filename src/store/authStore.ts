@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 import { authApi } from '@/src/features/auth/api/authApi';
 import type { AuthPayload, UserProfile } from '@/src/features/auth/types';
-import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { assertSessionRevision, clearGraphqlCache, isAuthenticationFailure } from '@/src/lib/graphqlClient';
 import { clearAllSensitiveDrafts } from '@/src/lib/mediaPickers';
-import { tokenStorage } from '@/src/lib/tokenStorage';
+import { getSessionRevision, tokenStorage } from '@/src/lib/tokenStorage';
 import { isMockMode } from '../mocks/mockConfig';
 
 type SessionRecoveryTarget = 'welcome' | 'login' | null;
@@ -19,13 +19,13 @@ interface AuthState {
   hydrateSession: () => Promise<void>;
   applyAuthPayload: (
     payload: AuthPayload,
-    options?: { requirePhoneVerification?: boolean },
+    options?: { requirePhoneVerification?: boolean; expectedSessionRevision?: number },
   ) => Promise<void>;
   refreshMe: () => Promise<UserProfile>;
-  setUser: (user: UserProfile) => void;
+  setUser: (user: UserProfile, expectedSessionRevision?: number) => void;
   setPendingPhoneVerification: (pending: boolean) => void;
   setSessionNotice: (notice: string | null) => void;
-  clearSessionLocal: () => Promise<void>;
+  clearSessionLocal: (recoveryTarget?: SessionRecoveryTarget) => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: (reason?: string) => Promise<boolean>;
 }
@@ -40,12 +40,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
 
   hydrateSession: async () => {
+    const revision = getSessionRevision();
     if (isMockMode()) {
       const { createMockAuthPayload } = await import('../mocks/mockAuth');
-      await get().applyAuthPayload(createMockAuthPayload());
+      if (revision !== getSessionRevision()) return;
+      await get().applyAuthPayload(createMockAuthPayload(), { expectedSessionRevision: revision });
       return;
     }
     const accessToken = await tokenStorage.getAccessToken();
+    if (revision !== getSessionRevision()) return;
     if (!accessToken) {
       set({
         isAuthenticated: false,
@@ -58,6 +61,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const user = await authApi.me({ skipUnauthenticatedHandler: true });
+      if (revision !== getSessionRevision()) return;
       set({
         user,
         isAuthenticated: true,
@@ -66,12 +70,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         sessionRecoveryTarget: null,
       });
     } catch (error) {
-      if (
-        isGraphQLApiError(error) &&
-        (error.errorCode === 'UNAUTHENTICATED' || error.errorCode === 'FORBIDDEN')
-      ) {
-        await tokenStorage.clearTokens();
-        clearGraphqlCache();
+      if (revision !== getSessionRevision()) return;
+      if (isAuthenticationFailure(error)) {
+        const clearing = get().clearSessionLocal('login');
+        const clearedRevision = getSessionRevision();
+        await clearing;
+        if (clearedRevision !== getSessionRevision()) return;
         set({
           user: null,
           isAuthenticated: false,
@@ -82,20 +86,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return;
       }
 
-      set({
-        user: null,
-        isAuthenticated: false,
-        isHydrated: true,
-        sessionRecoveryTarget: 'welcome',
-      });
+      // A permission/network error is not evidence that the stored token expired.
+      set({ isHydrated: true, sessionRecoveryTarget: get().isAuthenticated ? null : 'welcome' });
     }
   },
 
   applyAuthPayload: async (payload, options) => {
+    assertSessionRevision(options?.expectedSessionRevision ?? getSessionRevision());
     if (get().isAuthenticated && !get().isGuest) {
       clearAllSensitiveDrafts();
     }
-    await tokenStorage.saveTokens(payload.accessToken, payload.refreshToken);
+    const saving = tokenStorage.saveTokens(payload.accessToken, payload.refreshToken);
+    const revision = getSessionRevision();
+    await saving;
+    assertSessionRevision(revision);
     set({
       user: payload.user,
       isAuthenticated: true,
@@ -108,12 +112,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   refreshMe: async () => {
+    const revision = getSessionRevision();
     const user = await authApi.me();
+    assertSessionRevision(revision);
     set({ user });
     return user;
   },
 
-  setUser: user => {
+  setUser: (user, revision = getSessionRevision()) => {
+    assertSessionRevision(revision);
+    if (!get().isAuthenticated || get().user?.id !== user.id) return;
     set({ user });
   },
 
@@ -121,33 +129,36 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setSessionNotice: sessionNotice => set({ sessionNotice }),
 
-  clearSessionLocal: async () => {
+  clearSessionLocal: async (recoveryTarget = null) => {
     clearAllSensitiveDrafts();
-    await tokenStorage.clearTokens();
     clearGraphqlCache();
     set({
       isAuthenticated: false,
       isGuest: false,
       pendingPhoneVerification: false,
       user: null,
-      sessionRecoveryTarget: null,
+      sessionRecoveryTarget: recoveryTarget,
     });
+    await tokenStorage.clearTokens();
   },
 
   logout: async () => {
+    const revision = getSessionRevision();
     try {
       await authApi.logout();
     } catch {
       // Logout must still succeed locally even if the network/backend is unreachable.
     } finally {
-      await get().clearSessionLocal();
+      if (revision === getSessionRevision()) await get().clearSessionLocal('login');
     }
   },
 
   deleteAccount: async reason => {
+    const revision = getSessionRevision();
     const deleted = await authApi.requestAccountDeletion(reason);
+    assertSessionRevision(revision);
     if (deleted) {
-      await get().clearSessionLocal();
+      await get().clearSessionLocal('login');
     }
     return deleted;
   },

@@ -1,6 +1,4 @@
-import { router } from 'expo-router';
-import { GraphQLApiError, graphqlRequest, isGraphQLApiError } from '@/src/lib/graphqlClient';
-import { useAuthStore } from '@/src/store/authStore';
+import { GraphQLApiError, graphqlRequest } from '@/src/lib/graphqlClient';
 import {
   isMessListingId,
   type MessDetailListing,
@@ -112,30 +110,7 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
   query: string,
   variables: TVariables
 ): Promise<TData> {
-  const session = useAuthStore.getState().user;
-  try {
-    return await graphqlRequest<TData, TVariables>(
-      query,
-      variables,
-      // Handle both GraphQL UNAUTHENTICATED and pre-GraphQL HTTP 401 here.
-      { requiresAuth: true, skipUnauthenticatedHandler: true }
-    );
-  } catch (error) {
-    if (
-      isGraphQLApiError(error) &&
-      (error.errorCode === 'UNAUTHENTICATED' ||
-        error.errorCode === 'UNAUTHORIZED' ||
-        error.httpStatus === 401) &&
-      useAuthStore.getState().user === session
-    ) {
-      try {
-        await useAuthStore.getState().clearSessionLocal();
-      } finally {
-        router.replace('/login');
-      }
-    }
-    throw error;
-  }
+  return graphqlRequest<TData, TVariables>(query, variables, { requiresAuth: true });
 }
 
 export const messApi = {
