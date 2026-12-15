@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { useAuthStore } from '@/src/store/authStore';
 import { inboxApi } from './inboxApi';
 import { useInboxResource } from './inboxResource';
-import type { ApiRoom } from '../rooms/roomApi';
+import { roomOwnerId, type ApiRoom } from '../rooms/roomApi';
 export function useDirectEnquiry(listing: ApiRoom | undefined, routeId: string) {
   const owner = useAuthStore((s) => s.user);
   const [loading, setLoading] = useState(false),
@@ -30,7 +30,13 @@ export function useDirectEnquiry(listing: ApiRoom | undefined, routeId: string) 
       router.push('/login');
       return;
     }
-    if (!listing || listing.postedByUserId === owner.id) return;
+    if (!listing) return;
+    const listingOwnerId = roomOwnerId(listing);
+    if (!listingOwnerId) {
+      setError('Listing ownership could not be verified. Please reload the listing.');
+      return;
+    }
+    if (listingOwnerId === owner.id) return;
     if (listing.status === 'SUSPENDED') {
       setError('Listing unavailable.');
       return;

@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useAuthStore } from '@/src/store/authStore';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { generateMessIdempotencyKey } from '../mess/messPublication';
-import type { ApiRoom } from './roomApi';
+import { roomOwnerId, type ApiRoom } from './roomApi';
 import type { BookVisitVariables, VisitBookingPayload } from './visitTypes';
 import { visitApi } from './visitApi';
 import { validateBooking } from './visitValidation';
@@ -45,7 +45,7 @@ export function useVisitBooking(listing: ApiRoom | undefined, routeId: string) {
       router.push('/login');
       return;
     }
-    if (!listing || listing.postedByUserId === session?.id) return;
+    if (!listing || !session || !roomOwnerId(listing) || roomOwnerId(listing) === session.id) return;
     setError(null);
     setVisible(true);
   };
@@ -55,7 +55,12 @@ export function useVisitBooking(listing: ApiRoom | undefined, routeId: string) {
       router.push('/login');
       return;
     }
-    if (listing.postedByUserId === session.id) {
+    const listingOwnerId = roomOwnerId(listing);
+    if (!listingOwnerId) {
+      setError('Listing ownership could not be verified. Please reload the listing.');
+      return;
+    }
+    if (listingOwnerId === session.id) {
       setError('You cannot book your own listing.');
       return;
     }

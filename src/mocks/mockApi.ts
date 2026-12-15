@@ -769,8 +769,9 @@ function createRoom(input: CreateRoomInput): ApiRoom {
     status: 'AVAILABLE',
     isSaved: false,
     createdAt: new Date().toISOString(),
-    updatedAt: null,
+    updatedAt: new Date().toISOString(),
     owner: {
+      id: user.id,
       name: user.name,
       responseTimeLabel: null,
       phoneVerified: user.phoneVerified,
@@ -1320,7 +1321,7 @@ export async function mockGraphql(
   }
   if (operation === 'roomDetail' && result && typeof result === 'object') {
     const detail = result as { listing: ApiRoom };
-    detail.listing = { ...detail.listing, postedByUserId: db().roomOwners[detail.listing.id] };
+    detail.listing = { ...detail.listing, owner: { ...detail.listing.owner, id: db().roomOwners[detail.listing.id] } };
   }
   return clone({ [operation]: result });
 }

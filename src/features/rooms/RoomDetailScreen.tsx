@@ -20,7 +20,7 @@ import { useFilterStore } from '../../store/filterStore';
 import { brand } from '../../theme/brandVariables';
 import { gray } from '../../theme/colors';
 import { MovingInCostCard } from './MovingInCostCard';
-import { type Cost, roomApi, toRoom } from './roomApi';
+import { type Cost, roomApi, roomOwnerId, toRoom } from './roomApi';
 import { useRoomResource } from './useRoomResource';
 import { VerificationBadgeNote } from './VerificationBadgeNote';
 import { ReviewsSection } from '../reviews/ReviewsSection';
@@ -106,7 +106,7 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
   const booking = useVisitBooking(listing, id ?? '');
   const enquiry = useDirectEnquiry(listing, id ?? '');
   const currentUser = useAuthStore((s) => s.user);
-  const roomOwnerUserId = resource.data?.roomDetail.listing.postedByUserId ?? null;
+  const roomOwnerUserId = roomOwnerId(listing);
   const isRoomOwner =
     roomOwnerUserId && currentUser?.id ? roomOwnerUserId === currentUser.id : null;
   const reviewSubmission = useReviewSubmission('ROOM', id ?? null, { isOwner: isRoomOwner });
@@ -621,12 +621,12 @@ export const RoomDetailScreen: React.FC<Props> = ({ onRefreshMovingInCost }) => 
 
       {/* Sticky Bottom Action Bar */}
       <View style={styles.stickyBar}>
-        {listing.postedByUserId !== currentUser?.id || !currentUser ? (
+        {!currentUser || isRoomOwner === false ? (
           <Pressable style={styles.primaryCta} onPress={booking.open}>
             <Text style={styles.primaryCtaText}>Book Visit</Text>
           </Pressable>
         ) : null}
-        {listing.postedByUserId !== currentUser?.id || !currentUser ? (
+        {!currentUser || isRoomOwner === false ? (
           <Pressable
             style={styles.secondaryCta}
             disabled={enquiry.loading}

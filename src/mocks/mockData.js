@@ -94,6 +94,7 @@ const rooms = Array.from({ length: 18 }, (_, i) => {
     createdAt: new Date(Date.parse(createdAt) - i * 86400000).toISOString(),
     updatedAt: null,
     owner: {
+      id: roomOwners[id],
       name: users[owned ? 0 : 1].name,
       responseTimeLabel: i % 2 ? null : 'Usually within an hour',
       phoneVerified: true,
