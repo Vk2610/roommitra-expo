@@ -33,7 +33,7 @@ export interface RoomListing {
   availableFrom: string;
   landmarks: string[];
   houseRules: string[];
-  owner: { name: string; responseTime: string; verified: boolean };
+  owner: { id?: string | null; name: string; responseTime: string; verified: boolean };
   isPopular: boolean;
   isRecent: boolean;
   addedLabel: string;

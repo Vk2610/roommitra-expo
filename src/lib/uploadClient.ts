@@ -1,7 +1,6 @@
 import { Platform } from 'react-native';
-import { router } from 'expo-router';
-import { getGraphQLEndpoint } from './graphqlClient';
-import { tokenStorage } from './tokenStorage';
+import { assertSessionRevision, getGraphQLEndpoint, GraphQLApiError, recoverAuthentication } from './graphqlClient';
+import { getSessionRevision, tokenStorage } from './tokenStorage';
 import { useAuthStore } from '../store/authStore';
 import { isMockMode, assertRealSessionSafe, mockSessionEpoch } from '../mocks/mockConfig';
 
@@ -66,20 +65,111 @@ function media(value: unknown): value is MediaUploadResponse {
     (value.height === null || typeof value.height === 'number');
 }
 
+function buildUploadEndpoint(path: string): string {
+  const graphqlUrl = getGraphQLEndpoint().trim();
+  const originMatch = graphqlUrl.match(/^(https?:\/\/[^/?#]+)/i);
+  if (!originMatch) {
+    throw new UploadError('Invalid server URL configuration.');
+  }
+  const cleanPath = path.replace(/^\/+/, '');
+  return `${originMatch[1]}/api/uploads/${cleanPath}`;
+}
+
+interface MultipartResponse {
+  status: number;
+  ok: boolean;
+  result: unknown;
+}
+
+class UploadTimeoutError extends Error {
+  constructor() {
+    super('Upload timed out.');
+    this.name = 'UploadTimeoutError';
+  }
+}
+
+function sendMultipartNative(
+  endpoint: string,
+  accessToken: string,
+  body: FormData,
+  timeoutMs: number,
+): Promise<MultipartResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', endpoint);
+    xhr.timeout = timeoutMs;
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('Accept', 'application/json');
+
+    xhr.onload = () => {
+      let parsed: unknown = null;
+      if (xhr.responseText) {
+        try {
+          parsed = JSON.parse(xhr.responseText);
+        } catch {
+          parsed = null;
+        }
+      }
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        result: parsed,
+      });
+    };
+
+    xhr.ontimeout = () => reject(new UploadTimeoutError());
+    xhr.onabort = () => reject(new UploadTimeoutError());
+    xhr.onerror = () => reject(new Error(xhr.responseText || 'Network request failed'));
+
+    xhr.send(body as unknown as XMLHttpRequestBodyInit);
+  });
+}
+
+async function sendMultipartWeb(
+  endpoint: string,
+  accessToken: string,
+  body: FormData,
+  timeoutMs: number,
+): Promise<MultipartResponse> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body,
+      signal: controller.signal,
+    });
+    const result: unknown = await response.json().catch(() => null);
+    return { status: response.status, ok: response.ok, result };
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new UploadTimeoutError();
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function upload(path: string, files: UploadFile[], plural: boolean, bill = false): Promise<unknown> {
+  const revision = getSessionRevision();
+  const expired = (message: string) => recoverAuthentication(new GraphQLApiError(message, {
+    httpStatus: 401, sessionRevision: revision,
+  }));
   if (files.length < 1 || files.length > (plural ? 4 : 1)) throw new UploadError('Select between 1 and 4 photos, or one document.');
   files.forEach(file => validateUploadFile(file, bill));
   if (isMockMode()) {
     const requestEpoch = mockSessionEpoch();
     const { mockUpload, MockApiError } = await import('../mocks/mockApi');
     try {
-      return await mockUpload(path, files, plural, bill, requestEpoch);
+      const result = await mockUpload(path, files, plural, bill, requestEpoch);
+      assertSessionRevision(revision);
+      return result;
     } catch (error) {
+      assertSessionRevision(revision);
       if (error instanceof MockApiError) {
-        if (error.errorCode === 'UNAUTHENTICATED') {
-          try { await useAuthStore.getState().clearSessionLocal(); }
-          finally { router.replace('/login'); }
-        }
+        if (error.errorCode === 'UNAUTHENTICATED' || error.httpStatus === 401) expired(error.message);
         throw new UploadError(error.message, error.httpStatus);
       }
       throw error;
@@ -87,10 +177,10 @@ async function upload(path: string, files: UploadFile[], plural: boolean, bill =
   }
   assertRealSessionSafe();
   const accessToken = await tokenStorage.getAccessToken();
+  assertSessionRevision(revision);
   const sessionUser = useAuthStore.getState().user;
   if (!accessToken || accessToken.startsWith('roommitra-dev-mock-')) {
-    await useAuthStore.getState().clearSessionLocal();
-    router.replace('/login');
+    expired('Please log in to upload files.');
     throw new UploadError('Please log in to upload files.', 401);
   }
   const body = new FormData();
@@ -99,43 +189,46 @@ async function upload(path: string, files: UploadFile[], plural: boolean, bill =
       if (!file.file) throw new UploadError('Please select the file again.');
       body.append(plural ? 'files' : 'file', file.file, file.name);
     } else {
-      // React Native accepts a URI descriptor; its DOM typings only describe Blob.
       body.append(plural ? 'files' : 'file', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
     }
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60000);
+
   try {
-    const endpoint = new URL(getGraphQLEndpoint());
-    endpoint.pathname = `/api/uploads/${path}`;
-    endpoint.search = '';
-    endpoint.hash = '';
-    const response = await fetch(endpoint.toString(), {
-      method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, body, signal: controller.signal,
-    });
+    const endpoint = buildUploadEndpoint(path);
+    const { status, ok, result } = Platform.OS === 'web'
+      ? await sendMultipartWeb(endpoint, accessToken, body, 60000)
+      : await sendMultipartNative(endpoint, accessToken, body, 60000);
+
+    assertSessionRevision(revision);
     if (useAuthStore.getState().user?.id !== sessionUser?.id ||
       (await tokenStorage.getAccessToken()) !== accessToken) {
       throw new UploadError('Your session changed. Please select the files again.');
     }
-    if (response.status === 401) {
-      try { await useAuthStore.getState().clearSessionLocal(); }
-      finally { router.replace('/login'); }
+    if (status === 401) {
+      expired('Your session expired. Please log in again.');
       throw new UploadError('Your session expired. Please log in again.', 401);
     }
-    const result: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const message = response.status === 413 ? 'Files exceed the upload size limit.' :
-        response.status === 403 ? 'You do not have permission to upload this file.' :
-        response.status >= 500 ? 'Upload failed. Please try again.' :
+    if (!ok) {
+      if (__DEV__) {
+        console.warn('[uploadClient] Upload HTTP error:', status, endpoint, result);
+      }
+      const message = status === 413 ? 'Files exceed the upload size limit.' :
+        status === 403 ? 'You do not have permission to upload this file.' :
+        status >= 500 ? 'Upload failed. Please try again.' :
         record(result) && typeof result.message === 'string' ? result.message : 'Could not upload this file.';
-      throw new UploadError(message, response.status,
+      throw new UploadError(message, status,
         record(result) && typeof result.errorId === 'string' ? result.errorId : undefined);
     }
     return result;
   } catch (error) {
-    if (error instanceof UploadError) throw error;
-    throw new UploadError(controller.signal.aborted ? 'Upload timed out. Please retry.' : 'Unable to upload. Check your connection and select the file again if needed.');
-  } finally { clearTimeout(timer); }
+    if (error instanceof UploadError || error instanceof GraphQLApiError) throw error;
+    if (__DEV__) {
+      console.warn('[uploadClient] Upload failed:', error);
+    }
+    throw new UploadError(error instanceof UploadTimeoutError
+      ? 'Upload timed out. Please retry.'
+      : 'Unable to upload. Check your connection and select the file again if needed.');
+  }
 }
 
 export const uploadApi = {
@@ -158,9 +251,14 @@ export const uploadApi = {
       !Number.isFinite(Date.parse(result.expiresAt)) || typeof result.privacyNote !== 'string') {
       throw new UploadError('The server returned an invalid document response.');
     }
-    return { electricityBillToken: result.electricityBillToken, contentType: result.contentType,
-      sizeBytes: result.sizeBytes, verificationStatus: result.verificationStatus,
-      expiresAt: result.expiresAt, privacyNote: result.privacyNote };
+    return {
+      electricityBillToken: result.electricityBillToken,
+      contentType: result.contentType,
+      sizeBytes: result.sizeBytes,
+      verificationStatus: result.verificationStatus,
+      expiresAt: result.expiresAt,
+      privacyNote: result.privacyNote,
+    };
   },
 };
 

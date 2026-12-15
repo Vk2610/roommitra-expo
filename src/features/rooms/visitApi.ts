@@ -1,19 +1,19 @@
 import { useInboxResource } from '../inbox/inboxResource';
-import { router } from 'expo-router';
-import { graphqlRequest, GraphQLApiError, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { graphqlRequest, GraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { isMessListingId } from '../mess/types';
 import { validateBooking } from './visitValidation';
 import type { BookVisitVariables, VisitBookingPayload, VisitRequest } from './visitTypes';
 export const BOOK_VISIT_MUTATION = `mutation BookVisit($listingId: ID!, $visitDate: String!, $visitTimeSlot: String!, $idempotencyKey: String!) {
  bookVisit(listingId: $listingId, visitDate: $visitDate, visitTimeSlot: $visitTimeSlot, idempotencyKey: $idempotencyKey) {
- conversationId nextStepsMessage visit { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+ conversationId nextStepsMessage visit { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt outcome }
  } }`;
 export const VISIT_FIELDS =
-  'id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt';
+  'id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt outcome';
 export const MY_SCHEDULED_VISITS_QUERY = `query MyScheduledVisits { myScheduledVisits { ${VISIT_FIELDS} } }`;
 export const RESPOND_TO_VISIT_MUTATION = `mutation RespondToVisit($visitId: ID!, $action: VisitAction!) { respondToVisit(visitId: $visitId, action: $action) { ${VISIT_FIELDS} } }`;
 export const CANCEL_VISIT_MUTATION = `mutation CancelVisit($visitId: ID!) { cancelVisit(visitId: $visitId) { ${VISIT_FIELDS} } }`;
+export const CONFIRM_VISIT_OUTCOME_MUTATION = `mutation ConfirmVisitOutcome($visitId: ID!, $joined: Boolean!, $markListingCompleted: Boolean = false) { confirmVisitOutcome(visitId: $visitId, joined: $joined, markListingCompleted: $markListingCompleted) { ${VISIT_FIELDS} } }`;
 export function readVisit(value: unknown): VisitRequest {
   const v = value as VisitRequest;
   if (
@@ -43,6 +43,7 @@ export function readVisit(value: unknown): VisitRequest {
       'CANCELLED',
       'COMPLETED',
     ].includes(v.status) ||
+    !['PENDING', 'JOINED', 'NOT_JOINED'].includes(v.outcome) ||
     !Number.isFinite(Date.parse(v.createdAt)) ||
     !Number.isFinite(Date.parse(v.updatedAt))
   )
@@ -53,26 +54,7 @@ async function visitRequest<T>(query: string, variables: object): Promise<T> {
   const owner = useAuthStore.getState().user;
   if (!owner || !useAuthStore.getState().isAuthenticated)
     throw new GraphQLApiError('Please log in.', { errorCode: 'UNAUTHENTICATED' });
-  try {
-    return await graphqlRequest<T, object>(query, variables, {
-      requiresAuth: true,
-      skipUnauthenticatedHandler: true,
-    });
-  } catch (error) {
-    if (
-      isGraphQLApiError(error) &&
-      (error.httpStatus === 401 ||
-        ['UNAUTHORIZED', 'UNAUTHENTICATED'].includes(error.errorCode ?? '')) &&
-      useAuthStore.getState().user === owner
-    ) {
-      try {
-        await useAuthStore.getState().clearSessionLocal();
-      } finally {
-        router.replace('/login');
-      }
-    }
-    throw error;
-  }
+  return graphqlRequest<T, object>(query, variables, { requiresAuth: true });
 }
 function ownVisit(value: unknown, id?: string): VisitRequest {
   const visit = readVisit(value),
@@ -120,62 +102,61 @@ export const visitApi = {
     useInboxResource.getState().invalidate();
     return updated;
   },
+  async confirmVisitOutcome(
+    visitId: string,
+    joined: boolean,
+    markListingCompleted = false
+  ): Promise<VisitRequest> {
+    if (!isMessListingId(visitId) || typeof joined !== 'boolean' || typeof markListingCompleted !== 'boolean')
+      throw new Error('Invalid visit outcome request.');
+    const data = await visitRequest<{ confirmVisitOutcome: unknown }>(
+      CONFIRM_VISIT_OUTCOME_MUTATION,
+      { visitId, joined, markListingCompleted }
+    );
+    const updated = ownVisit(data?.confirmVisitOutcome, visitId);
+    useInboxResource.getState().invalidate();
+    return updated;
+  },
   async book(input: BookVisitVariables): Promise<VisitBookingPayload> {
     validateBooking(input);
     const owner = useAuthStore.getState().user;
-    try {
-      const data = await graphqlRequest<{ bookVisit: VisitBookingPayload }, BookVisitVariables>(
-        BOOK_VISIT_MUTATION,
-        input,
-        { requiresAuth: true, skipUnauthenticatedHandler: true }
+    const data = await visitRequest<{ bookVisit: VisitBookingPayload }>(
+      BOOK_VISIT_MUTATION,
+      input
+    );
+    const result = data?.bookVisit,
+      visit = result?.visit;
+    if (
+      !result ||
+      !visit ||
+      !isMessListingId(result.conversationId) ||
+      typeof result.nextStepsMessage !== 'string' ||
+      !result.nextStepsMessage.trim() ||
+      !isMessListingId(visit.id) ||
+      visit.listingId !== input.listingId ||
+      visit.visitDate !== input.visitDate ||
+      visit.visitTimeSlot !== input.visitTimeSlot ||
+      visit.visitorUserId !== owner?.id ||
+      !isMessListingId(visit.listerUserId) ||
+      ![
+        'PENDING',
+        'CONFIRMED',
+        'ACCEPTED',
+        'RESCHEDULE_REQUESTED',
+        'CANCELLED',
+        'COMPLETED',
+      ].includes(visit.status) ||
+      !['PENDING', 'JOINED', 'NOT_JOINED'].includes(visit.outcome) ||
+      !['propertyTitle', 'locality', 'visitorName'].every(
+        (key) => typeof visit[key as keyof typeof visit] === 'string'
+      ) ||
+      !Number.isFinite(Date.parse(visit.createdAt)) ||
+      !Number.isFinite(Date.parse(visit.updatedAt))
+    )
+      throw new GraphQLApiError(
+        'Booking could not be confirmed. Retry with the same selection.',
+        { errorCode: 'INTERNAL_ERROR' }
       );
-      const result = data?.bookVisit,
-        visit = result?.visit;
-      if (
-        !result ||
-        !visit ||
-        !isMessListingId(result.conversationId) ||
-        typeof result.nextStepsMessage !== 'string' ||
-        !result.nextStepsMessage.trim() ||
-        !isMessListingId(visit.id) ||
-        visit.listingId !== input.listingId ||
-        visit.visitDate !== input.visitDate ||
-        visit.visitTimeSlot !== input.visitTimeSlot ||
-        visit.visitorUserId !== owner?.id ||
-        !isMessListingId(visit.listerUserId) ||
-        ![
-          'PENDING',
-          'CONFIRMED',
-          'ACCEPTED',
-          'RESCHEDULE_REQUESTED',
-          'CANCELLED',
-          'COMPLETED',
-        ].includes(visit.status) ||
-        !['propertyTitle', 'locality', 'visitorName'].every(
-          (key) => typeof visit[key as keyof typeof visit] === 'string'
-        ) ||
-        !Number.isFinite(Date.parse(visit.createdAt)) ||
-        !Number.isFinite(Date.parse(visit.updatedAt))
-      )
-        throw new GraphQLApiError(
-          'Booking could not be confirmed. Retry with the same selection.',
-          { errorCode: 'INTERNAL_ERROR' }
-        );
-      return result;
-    } catch (error) {
-      if (
-        isGraphQLApiError(error) &&
-        (error.httpStatus === 401 ||
-          ['UNAUTHORIZED', 'UNAUTHENTICATED'].includes(error.errorCode ?? '')) &&
-        useAuthStore.getState().user === owner
-      ) {
-        try {
-          await useAuthStore.getState().clearSessionLocal();
-        } finally {
-          router.replace('/login');
-        }
-      }
-      throw error;
-    }
+    return result;
   },
 };

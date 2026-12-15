@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { tokenStorage } from './tokenStorage';
+import { getSessionRevision, tokenStorage } from './tokenStorage';
 import { isMockMode, assertRealSessionSafe, mockSessionEpoch } from '../mocks/mockConfig';
 import type { GraphQLErrorCode } from '@/src/features/auth/types';
 
@@ -22,6 +22,7 @@ export class GraphQLApiError extends Error {
   errorId?: string;
   httpStatus?: number;
   isNetworkError: boolean;
+  sessionRevision?: number;
 
   constructor(
     message: string,
@@ -30,6 +31,7 @@ export class GraphQLApiError extends Error {
       errorId?: string;
       httpStatus?: number;
       isNetworkError?: boolean;
+      sessionRevision?: number;
     },
   ) {
     super(message);
@@ -38,11 +40,29 @@ export class GraphQLApiError extends Error {
     this.errorId = options?.errorId;
     this.httpStatus = options?.httpStatus;
     this.isNetworkError = options?.isNetworkError ?? false;
+    this.sessionRevision = options?.sessionRevision;
   }
 }
 
 export function isGraphQLApiError(error: unknown): error is GraphQLApiError {
   return error instanceof GraphQLApiError;
+}
+
+export function isAuthenticationFailure(error: unknown): error is GraphQLApiError {
+  return isGraphQLApiError(error) && (error.httpStatus === 401 ||
+    error.errorCode === 'UNAUTHENTICATED' || error.errorCode === 'UNAUTHORIZED');
+}
+let recoveryRevision: number | null = null;
+export function recoverAuthentication(error: unknown): void {
+  if (!isAuthenticationFailure(error) || error.sessionRevision === undefined ||
+    error.sessionRevision !== getSessionRevision() || recoveryRevision === error.sessionRevision) return;
+  if (unauthenticatedHandler) {
+    recoveryRevision = error.sessionRevision;
+    unauthenticatedHandler();
+  }
+}
+export function assertSessionRevision(revision: number): void {
+  if (revision !== getSessionRevision()) throw new GraphQLApiError('Session changed. Please try again.');
 }
 
 function getExpoHost(): string | null {
@@ -91,6 +111,7 @@ export interface GraphQLRequestOptions {
   requiresAuth?: boolean;
   skipUnauthenticatedHandler?: boolean;
   cacheKey?: string;
+  accessTokenOverride?: string;
 }
 
 export async function graphqlRequest<
@@ -101,18 +122,19 @@ export async function graphqlRequest<
   variables?: TVariables,
   options: GraphQLRequestOptions = {},
 ): Promise<TData> {
-  const { requiresAuth = false, skipUnauthenticatedHandler = false, cacheKey } = options;
+  const { requiresAuth = false, skipUnauthenticatedHandler = false, cacheKey, accessTokenOverride } = options;
+  const revision = getSessionRevision();
+  try {
 
   if (isMockMode()) {
     const requestEpoch = mockSessionEpoch();
     const { mockGraphql, MockApiError } = await import('../mocks/mockApi');
     try {
-      return (await mockGraphql(query, variables, requiresAuth, requestEpoch)) as TData;
+      const data = await mockGraphql(query, variables, requiresAuth, requestEpoch);
+      assertSessionRevision(revision);
+      return data as TData;
     } catch (error) {
       if (error instanceof MockApiError) {
-        if (error.errorCode === 'UNAUTHENTICATED' && requiresAuth && !skipUnauthenticatedHandler) {
-          unauthenticatedHandler?.();
-        }
         throw new GraphQLApiError(error.message, {
           errorCode: error.errorCode,
           httpStatus: error.httpStatus,
@@ -131,11 +153,9 @@ export async function graphqlRequest<
 
   if (requiresAuth) {
     // Only the short-lived accessToken may ever be sent in Authorization; never send refreshToken.
-    const accessToken = await tokenStorage.getAccessToken();
+    const accessToken = accessTokenOverride ?? await tokenStorage.getAccessToken();
+    assertSessionRevision(revision);
     if (!accessToken || accessToken.startsWith('roommitra-dev-mock-')) {
-      if (!skipUnauthenticatedHandler) {
-        unauthenticatedHandler?.();
-      }
       throw new GraphQLApiError('Your session has expired. Please log in again.', {
         errorCode: 'UNAUTHENTICATED',
       });
@@ -179,9 +199,6 @@ export async function graphqlRequest<
       console.error(`[RoomMitra GraphQL INTERNAL_ERROR] errorId=${errorId}`, firstError.message);
     }
 
-    if (errorCode === 'UNAUTHENTICATED' && requiresAuth && !skipUnauthenticatedHandler) {
-      unauthenticatedHandler?.();
-    }
 
     throw new GraphQLApiError(
       firstError.message || 'Something went wrong. Please try again.',
@@ -199,9 +216,19 @@ export async function graphqlRequest<
     });
   }
 
+  assertSessionRevision(revision);
   if (cacheKey) {
     queryCache.set(cacheKey, payload.data);
   }
 
   return payload.data;
+  } catch (error) {
+    // Reject old successes AND old errors before any caller can mutate session state.
+    assertSessionRevision(revision);
+    if (isGraphQLApiError(error) && requiresAuth) {
+      error.sessionRevision = revision;
+      if (!skipUnauthenticatedHandler) recoverAuthentication(error);
+    }
+    throw error;
+  }
 }

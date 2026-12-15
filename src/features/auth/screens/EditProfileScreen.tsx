@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,7 +12,7 @@ import type { UpdateProfileInput } from '../types';
 import { validateName } from '../validation';
 import { PhotoSourceSelector } from '@/src/components/media/PhotoSourceSelector';
 import { PublicImage } from '@/src/components/media/PublicImage';
-import { isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { isGraphQLApiError, assertSessionRevision } from '@/src/lib/graphqlClient';
 import { pickImageFromCamera, pickImagesFromGallery, registerSensitiveDraftClear } from '@/src/lib/mediaPickers';
 import { uploadApi, UploadError, type UploadFile } from '@/src/lib/uploadClient';
 import { useAuthStore } from '@/src/store/authStore';
@@ -69,9 +70,11 @@ export const EditProfileScreen: React.FC = () => {
     setSaving(true);
     setPhotoError(null);
     try {
+      const revision = getSessionRevision();
       const updated = await authApi.updateProfile({ profilePictureUrl: imageUrl });
       if (seq !== photoSeqRef.current || useAuthStore.getState().user?.id !== ownerId) return false;
-      setUser(updated);
+      assertSessionRevision(revision);
+      setUser(updated, revision);
       setPendingUploadedUrl(null);
       setLocalPreviewUri(null);
       setSelectedPhotoFile(null);
@@ -181,8 +184,10 @@ export const EditProfileScreen: React.FC = () => {
     setError('');
     setSaving(true);
     try {
+      const revision = getSessionRevision();
       const updated = await authApi.updateProfile(input);
-      setUser(updated);
+      assertSessionRevision(revision);
+      setUser(updated, revision);
       setPendingUploadedUrl(null);
       setLocalPreviewUri(null);
       setSelectedPhotoFile(null);

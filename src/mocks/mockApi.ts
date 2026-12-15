@@ -89,6 +89,7 @@ function shouldDeliverMockNotification(userId: string, type: NotificationType): 
     case 'VISIT_REQUEST':
     case 'VISIT_CONFIRMED':
     case 'VISIT_RESPONSE':
+    case 'VISIT_FOLLOWUP':
     case 'NEW_MESSAGE':
       return prefs.inquiryAlertsEnabled;
     case 'LISTING_UPDATED':
@@ -99,14 +100,16 @@ function shouldDeliverMockNotification(userId: string, type: NotificationType): 
   }
 }
 export function pushMockNotification(
-  entry: import('../features/notifications/notificationApi').Notification & { userId: string }
+  entry: Omit<import('../features/notifications/notificationApi').Notification, 'visitId'> &
+    { visitId?: string | null; userId: string }
 ): void {
   requireMockMode();
   const data = db();
   if (!shouldDeliverMockNotification(entry.userId, entry.type)) return;
   if (data.notifications.some((n) => n.id === entry.id)) return;
-  data.notifications.push(clone(entry));
-  emitMockNotification(entry);
+  const notification = { ...entry, visitId: entry.visitId ?? null };
+  data.notifications.push(clone(notification));
+  emitMockNotification(notification);
 }
 function emptyMockReviewSummary(): ReviewSummaryResult {
   return {
@@ -769,8 +772,9 @@ function createRoom(input: CreateRoomInput): ApiRoom {
     status: 'AVAILABLE',
     isSaved: false,
     createdAt: new Date().toISOString(),
-    updatedAt: null,
+    updatedAt: new Date().toISOString(),
     owner: {
+      id: user.id,
       name: user.name,
       responseTimeLabel: null,
       phoneVerified: user.phoneVerified,
@@ -857,11 +861,11 @@ function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
  if(!conversation){conversation={id:uuid(),listingId:room.id,participantIds:[user.id,owner]};data.conversations.push(conversation);}
  conversation.hasVisitRequest=true;conversation.visitStatus='PENDING';
  const now=new Date().toISOString();
- const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,createdAt:now,updatedAt:now};
+ const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,outcome:'PENDING' as const,createdAt:now,updatedAt:now};
  const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:clone(visit),read:false,createdAt:now};
  data.visits.push(visit);recordMockSystemMessage(message);
- pushMockNotification({id:uuid(),userId:owner,audience:'LISTER',type:'VISIT_REQUEST',title:'Visit request received',body:`${user.name} requested a visit for ${input.visitDate}.`,listingId:room.id,conversationId:conversation.id,isRead:false,createdAt:now});
+ pushMockNotification({id:uuid(),userId:owner,audience:'LISTER',type:'VISIT_REQUEST',title:'Visit request received',body:`${user.name} requested a visit for ${input.visitDate}.`,listingId:room.id,conversationId:conversation.id,visitId:visit.id,isRead:false,createdAt:now});
  bookingKeys.set(input.idempotencyKey,{owner:user.id,signature,result:clone(result)});return result;
 }
 
@@ -879,6 +883,30 @@ function updateMockVisit(visitId: unknown, action: unknown, cancel = false) {
  conversation.hasVisitRequest=true;conversation.visitStatus=latest.status;
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:`Visit status: ${visit.status}`,visitCard:clone(visit),read:false,createdAt:visit.updatedAt};
  recordMockSystemMessage(message);
+ return clone(visit);
+}
+
+function confirmMockVisitOutcome(visitId: unknown, joined: unknown, markListingCompleted: unknown) {
+ validate(isUuid(visitId) && typeof joined === 'boolean' && (markListingCompleted === undefined || typeof markListingCompleted === 'boolean'), 'Invalid visit outcome request.');
+ const data = db(), user = currentUser(), visit = data.visits.find(v => v.id === visitId);
+ if (!visit) fail('NOT_FOUND', 'Visit request not found.');
+ if (visit.listerUserId !== user.id) fail('FORBIDDEN', 'Only the property lister can confirm visit outcome.');
+ validate(visit.status !== 'CANCELLED' && visit.status !== 'COMPLETED', 'This visit is already closed.');
+ const markFull = markListingCompleted === true;
+ if (joined || markFull) {
+   const room = data.rooms.find(r => r.id === visit.listingId);
+   if (!room) fail('NOT_FOUND', 'Room listing not found.');
+   room.availableOccupancy = markFull ? 0 : Math.max(0, room.availableOccupancy - 1);
+   occupancy(room);
+ }
+ visit.status = 'COMPLETED';
+ visit.outcome = joined || markFull ? 'JOINED' : 'NOT_JOINED';
+ visit.updatedAt = new Date().toISOString();
+ const conversation = data.conversations.find(c => c.listingId === visit.listingId && c.participantIds.includes(visit.visitorUserId) && c.participantIds.includes(visit.listerUserId));
+ if (!conversation) fail('INTERNAL_ERROR', 'Visit conversation unavailable.');
+ conversation.hasVisitRequest = true;
+ conversation.visitStatus = visit.status;
+ recordMockSystemMessage({id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM',text:visit.outcome === 'JOINED' ? 'Lister confirmed move-in.' : 'Visit completed without move-in.',visitCard:clone(visit),read:false,createdAt:visit.updatedAt});
  return clone(visit);
 }
 
@@ -1282,6 +1310,7 @@ export async function mockGraphql(
     case 'myScheduledVisits': result = empty ? [] : data.visits.filter(v=>[v.visitorUserId,v.listerUserId].includes(currentUser().id)).sort((a,b)=>b.visitDate.localeCompare(a.visitDate)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)); break;
     case 'respondToVisit': result = empty ? null : updateMockVisit(v.visitId,v.action); break;
     case 'cancelVisit': result = empty ? null : updateMockVisit(v.visitId,undefined,true); break;
+    case 'confirmVisitOutcome': result = empty ? null : confirmMockVisitOutcome(v.visitId,v.joined,v.markListingCompleted); break;
     case 'bookVisit': result = empty ? null : bookMockVisit(v as unknown as BookVisitVariables); break;
     case 'createMessListing': result = createMess(v.input as CreateMessInput); break;
     case 'enquireMess': result = empty ? null : enquireMess(v as unknown as MessEnquiryVariables); break;
@@ -1320,7 +1349,7 @@ export async function mockGraphql(
   }
   if (operation === 'roomDetail' && result && typeof result === 'object') {
     const detail = result as { listing: ApiRoom };
-    detail.listing = { ...detail.listing, postedByUserId: db().roomOwners[detail.listing.id] };
+    detail.listing = { ...detail.listing, owner: { ...detail.listing.owner, id: db().roomOwners[detail.listing.id] } };
   }
   return clone({ [operation]: result });
 }
@@ -1340,7 +1369,7 @@ export async function mockMyMesses(
   return data.messes
     .filter((mess) => data.messOwners[mess.id] === user.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((mess) => clone({ ...mess, isOwnedByCurrentUser: true }));
+    .map((mess) => clone(mess));
 }
 
 export async function mockUpdateMessListing(
@@ -1404,7 +1433,7 @@ export async function mockUpdateMessListing(
   }
   validate(Object.keys(patch).length > 0, 'No mess changes were provided.');
   Object.assign(mess, patch);
-  return clone({ ...mess, isOwnedByCurrentUser: true });
+  return clone(mess);
 }
 
 export async function mockUpload(

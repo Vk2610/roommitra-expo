@@ -81,6 +81,8 @@ export interface CreateMessInput {
   photos: CreateMessPhotoInput[];
   idempotencyKey: string;
 }
+// The backend assigns MESS_OWNER; the posting role is not a CreateMessInput field.
+export type CreateMessRequestInput = Omit<CreateMessInput, 'postedByRole'>;
 export type CreatedMessListing = Omit<MessDetailListing, 'dietType'> & {
   dietType: PostingDietType;
 };

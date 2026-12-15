@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { getSessionRevision } from '@/src/lib/tokenStorage';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, ShieldCheck } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -8,11 +9,11 @@ import { AuthHeader } from '../components/AuthHeader';
 import { AuthLayout } from '../components/AuthLayout';
 import { OtpInput } from '../components/OtpInput';
 import { normalizeIndianPhone, validateOtp } from '../validation';
-import { isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { isGraphQLApiError, assertSessionRevision } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { gray } from '@/src/theme/colors';
 
-const RESEND_COOLDOWN_SECONDS = 30;
+const RESEND_COOLDOWN_SECONDS = 60;
 const RATE_LIMIT_COOLDOWN_SECONDS = 30;
 
 function formatDisplayPhone(rawPhone?: string | null): string {
@@ -30,12 +31,44 @@ export const VerifyOtpScreen: React.FC = () => {
   const refreshMe = useAuthStore(state => state.refreshMe);
   const setPendingPhoneVerification = useAuthStore(state => state.setPendingPhoneVerification);
 
+  const hasRequestedInitialOtpRef = useRef(false);
+
   const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
   const [resendNotice, setResendNotice] = useState('');
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [verifyCooldown, setVerifyCooldown] = useState(0);
+
+  // Ensure an active OTP exists when entering this screen (from Register OR Profile -> Verify Now)
+  useEffect(() => {
+    if (!user?.phone || user.phoneVerified || hasRequestedInitialOtpRef.current) return;
+    hasRequestedInitialOtpRef.current = true;
+
+    let cancelled = false;
+    const ensureOtpIssued = async () => {
+      try {
+        const normalizedPhone = normalizeIndianPhone(user.phone!);
+        const revision = getSessionRevision();
+        await authApi.requestPhoneOtp(normalizedPhone);
+        assertSessionRevision(revision);
+        if (!cancelled) {
+          setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        if (isGraphQLApiError(err)) {
+          setError(err.message || 'Unable to send OTP right now.');
+        }
+      }
+    };
+
+    void ensureOtpIssued();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.phone, user?.phoneVerified]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -70,12 +103,42 @@ export const VerifyOtpScreen: React.FC = () => {
     router.replace('/register');
   };
 
-  const handleResendOtp = () => {
-    if (resendCooldown > 0) return;
-    setResendCooldown(RESEND_COOLDOWN_SECONDS);
-    setResendNotice(
-      'Resend OTP API is pending backend support. Please use the code sent to your mobile number.',
-    );
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || resending) return;
+
+    if (!user?.phone) {
+      setError('No registered mobile number found. Please sign up or log in first.');
+      return;
+    }
+
+    setError('');
+    setResendNotice('');
+    setResending(true);
+    try {
+      const normalizedPhone = normalizeIndianPhone(user.phone);
+      const revision = getSessionRevision();
+      const sent = await authApi.requestPhoneOtp(normalizedPhone);
+      assertSessionRevision(revision);
+
+      if (sent) {
+        setOtp('');
+        setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        setResendNotice(`A new 6-digit OTP has been sent to ${formatDisplayPhone(user.phone)}.`);
+      } else {
+        setError('Unable to send OTP right now. Please try again.');
+      }
+    } catch (err) {
+      if (isGraphQLApiError(err)) {
+        if (err.errorCode === 'RATE_LIMITED') {
+          setResendCooldown(RESEND_COOLDOWN_SECONDS);
+        }
+        setError(err.message || 'Unable to resend OTP right now.');
+      } else {
+        setError('Unable to resend OTP right now. Please try again.');
+      }
+    } finally {
+      setResending(false);
+    }
   };
 
   const handleVerify = async () => {
@@ -93,12 +156,15 @@ export const VerifyOtpScreen: React.FC = () => {
     }
 
     setError('');
+    setResendNotice('');
     setLoading(true);
     try {
       const normalizedPhone = normalizeIndianPhone(user.phone);
+      const revision = getSessionRevision();
       const verified = await authApi.verifyPhoneOtp(normalizedPhone, otp.trim());
+      assertSessionRevision(revision);
       if (verified) {
-        setUser({ ...user, phoneVerified: true });
+        setUser({ ...user, phoneVerified: true }, revision);
         void refreshMe().catch(() => {});
         finishAndGoHome();
         return;
@@ -129,6 +195,7 @@ export const VerifyOtpScreen: React.FC = () => {
   };
 
   const isVerifyDisabled = otp.length !== 6 || loading || verifyCooldown > 0;
+  const isResendDisabled = resendCooldown > 0 || resending || loading;
 
   return (
     <AuthLayout
@@ -174,11 +241,15 @@ export const VerifyOtpScreen: React.FC = () => {
           <View style={styles.resendRow}>
             <Pressable
               onPress={handleResendOtp}
-              disabled={resendCooldown > 0}
+              disabled={isResendDisabled}
               accessibilityRole="button"
             >
-              <Text style={[styles.resendText, resendCooldown > 0 && styles.resendDisabled]}>
-                {resendCooldown > 0 ? `Resend OTP in ${resendCooldown}s` : 'Resend OTP'}
+              <Text style={[styles.resendText, isResendDisabled && styles.resendDisabled]}>
+                {resending
+                  ? 'Sending OTP...'
+                  : resendCooldown > 0
+                    ? `Resend OTP in ${resendCooldown}s`
+                    : 'Resend OTP'}
               </Text>
             </Pressable>
           </View>

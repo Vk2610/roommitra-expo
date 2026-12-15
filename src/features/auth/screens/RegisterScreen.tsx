@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Lock, Mail, Phone, User } from 'lucide-react-native';
@@ -68,6 +69,7 @@ export const RegisterScreen: React.FC = () => {
     setDuplicateEmail(false);
     setLoading(true);
     try {
+      const revision = getSessionRevision();
       const payload = await authApi.register({
         name: trimmedName,
         email: normalizedEmail,
@@ -76,7 +78,10 @@ export const RegisterScreen: React.FC = () => {
       });
 
       const needsVerification = !payload.user.phoneVerified;
-      await applyAuthPayload(payload, { requirePhoneVerification: needsVerification });
+      await applyAuthPayload(payload, {
+        requirePhoneVerification: needsVerification,
+        expectedSessionRevision: revision,
+      });
 
       if (needsVerification) {
         router.replace('/verify-otp');
@@ -192,9 +197,8 @@ export const RegisterScreen: React.FC = () => {
         <View style={styles.infoCard}>
           <Text style={styles.infoText}>
             <Text style={styles.infoBold}>One account, flexible roles: </Text>
-            You&apos;ll choose <Text style={styles.infoBold}>Owner / Tenant</Text> or{' '}
-            <Text style={styles.infoBold}>Mess Owner / Customer</Text> only for each specific room
-            or mess you post.
+            Tag each room post as <Text style={styles.infoBold}>Owner / Tenant</Text>; mess
+            listings are posted by <Text style={styles.infoBold}>Mess Owners</Text> only.
           </Text>
         </View>
 

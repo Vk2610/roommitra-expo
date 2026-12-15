@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
-import { router } from 'expo-router';
 import { create } from 'zustand';
 import { isMessListingId } from '@/src/features/mess/types';
-import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { clearGraphqlCache, isGraphQLApiError, isAuthenticationFailure, recoverAuthentication } from '@/src/lib/graphqlClient';
 import { registerSensitiveDraftClear } from '@/src/lib/mediaPickers';
 import { invalidateRoomResources } from '@/src/features/rooms/useRoomResource';
 import { useAuthStore } from '@/src/store/authStore';
@@ -98,26 +97,8 @@ function setEntry(key: string, patch: Partial<ReviewEntryState>): void {
 }
 
 function handleAuthFailure(error: unknown, owner: Owner, epoch: number): boolean {
-  if (
-    !isGraphQLApiError(error) ||
-    !(
-      error.errorCode === 'UNAUTHENTICATED' ||
-      error.errorCode === 'UNAUTHORIZED' ||
-      error.httpStatus === 401
-    )
-  ) {
-    return false;
-  }
-  if (current(owner, epoch)) {
-    void useAuthStore
-      .getState()
-      .clearSessionLocal()
-      .finally(() => {
-        if (!useAuthStore.getState().isAuthenticated) {
-          router.replace('/login');
-        }
-      });
-  }
+  if (!isAuthenticationFailure(error)) return false;
+  if (current(owner, epoch)) recoverAuthentication(error);
   return true;
 }
 

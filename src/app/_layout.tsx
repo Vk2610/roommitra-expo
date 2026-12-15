@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import { messagingController } from '@/src/features/inbox/messagingController';
 import { notificationController, useNotificationResource } from '@/src/features/notifications/notificationResource';
 import { reviewController } from '@/src/features/reviews/reviewResource';
@@ -60,8 +61,11 @@ export default function RootLayout() {
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       useAuthStore.getState().setSessionNotice('Session expired. Please log in again.');
-      void clearSessionLocal().finally(() => {
-        router.replace('/login');
+      const clearing = clearSessionLocal('login');
+      const revision = getSessionRevision();
+      void clearing.catch(() => {}).finally(() => {
+        if (revision === getSessionRevision() && !useAuthStore.getState().isAuthenticated)
+          router.replace('/login');
       });
     });
     void useCityStore.getState().hydrateCity();

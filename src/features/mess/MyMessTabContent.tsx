@@ -115,27 +115,29 @@ export function MyMessTabContent({
         const response = onFetchMessesRef.current
           ? await onFetchMessesRef.current()
           : await messApi.myListings();
+        const membership = onFetchMessesRef.current
+          ? await messApi.myListings()
+          : response;
         if (!isCurrent()) return;
         if (!Array.isArray(response))
           throw new MessManagementResponseError('Invalid My Mess response.');
         const fetched = response.map(readMyMessListing);
-        const ownedOnly = fetched.filter((item) => item.isOwnedByCurrentUser === true);
-        if (ownedOnly.length !== fetched.length)
+        const ownedIds = new Set(membership.map((item) => item.id));
+        if (fetched.some((item) => !ownedIds.has(item.id)))
           throw new MessManagementResponseError(
             'My Mess returned a listing without confirmed ownership.'
           );
+        const ownedOnly: MyMessListing[] = fetched.map((item) => ({
+          ...item,
+          isOwnedByCurrentUser: true,
+        }));
         setMesses(ownedOnly, sessionKey, session);
         loadedSessionRef.current = session;
       } catch (err) {
         if (!isCurrent()) return;
-        // A failed ownership/schema check must also remove previously cached Edit controls.
-        if (
-          err instanceof MessManagementResponseError ||
-          (isGraphQLApiError(err) && !err.isNetworkError && (err.httpStatus ?? 200) < 500)
-        ) {
-          clearMesses();
-          loadedSessionRef.current = null;
-        }
+        // A failed refresh cannot confirm current ownership; remove cached Edit controls.
+        clearMesses();
+        loadedSessionRef.current = null;
         setError(extractErrorMessage(err, 'Could not load your mess listings.'));
       } finally {
         if (isCurrent()) {

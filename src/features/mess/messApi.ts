@@ -1,12 +1,12 @@
-import { router } from 'expo-router';
-import { GraphQLApiError, graphqlRequest, isGraphQLApiError } from '@/src/lib/graphqlClient';
-import { useAuthStore } from '@/src/store/authStore';
+import { GraphQLApiError, graphqlRequest } from '@/src/lib/graphqlClient';
 import {
   isMessListingId,
   type MessDetailListing,
   type MessSearchListing,
   type SearchMessesVariables,
   type CreateMessInput,
+  type CreateMessRequestInput,
+  type PostingDietType,
   type CreatedMessListing,
   type MessEnquiry,
   type MessEnquiryVariables,
@@ -17,6 +17,8 @@ import {
 } from './types';
 import { isMockMode } from '@/src/mocks/mockConfig';
 import { normalizeCreateMessInput, MessPublicationValidationError } from './messPublication';
+import { getSessionRevision } from '@/src/lib/tokenStorage';
+import { useAuthStore } from '@/src/store/authStore';
 import { normalizeMessEnquiry } from './messEnquiry';
 import {
   MessManagementResponseError,
@@ -25,14 +27,13 @@ import {
   readUpdatedMessListing,
 } from './messManagement';
 
-// PROPOSED / BACKEND CONFIRMATION REQUIRED: not part of the supplied Phase 4 contract.
 export const MY_MESS_LISTINGS_QUERY = `
   query MyMessListings {
     myMessListings {
       id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
       menuHighlight mealPlans subscriptionDetails contactPhone avgRating reviewCount
       photos { id imageUrl label uploadedBy displayOrder }
-      createdAt isOwnedByCurrentUser
+      createdAt
     }
   }
 `;
@@ -112,47 +113,33 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
   query: string,
   variables: TVariables
 ): Promise<TData> {
-  const session = useAuthStore.getState().user;
-  try {
-    return await graphqlRequest<TData, TVariables>(
-      query,
-      variables,
-      // Handle both GraphQL UNAUTHENTICATED and pre-GraphQL HTTP 401 here.
-      { requiresAuth: true, skipUnauthenticatedHandler: true }
-    );
-  } catch (error) {
-    if (
-      isGraphQLApiError(error) &&
-      (error.errorCode === 'UNAUTHENTICATED' ||
-        error.errorCode === 'UNAUTHORIZED' ||
-        error.httpStatus === 401) &&
-      useAuthStore.getState().user === session
-    ) {
-      try {
-        await useAuthStore.getState().clearSessionLocal();
-      } finally {
-        router.replace('/login');
-      }
-    }
-    throw error;
-  }
+  return graphqlRequest<TData, TVariables>(query, variables, { requiresAuth: true });
 }
 
 export const messApi = {
   async myListings(): Promise<MyMessListing[]> {
+    const session = useAuthStore.getState();
+    const revision = getSessionRevision();
+    if (!session.isAuthenticated || !session.user)
+      throw new GraphQLApiError('Please log in to view your mess listings.', { errorCode: 'UNAUTHENTICATED' });
     const data = await authenticatedMessRequest<{ myMessListings: unknown }, Record<string, never>>(
       MY_MESS_LISTINGS_QUERY,
       {}
     );
+    if (
+      revision !== getSessionRevision() ||
+      !useAuthStore.getState().isAuthenticated ||
+      useAuthStore.getState().user !== session.user
+    )
+      throw new MessManagementResponseError('Session changed. Reload your mess listings.');
     if (!Array.isArray(data?.myMessListings))
       throw new MessManagementResponseError(
-        'Invalid My Mess response. Backend support for myMessListings and isOwnedByCurrentUser is required.'
+        'Invalid My Mess response. Editing is disabled.'
       );
-    const listings = data.myMessListings.map(readMyMessListing);
-    if (listings.some((listing) => listing.isOwnedByCurrentUser !== true))
-      throw new MessManagementResponseError(
-        'My Mess returned a listing without confirmed ownership. Editing is disabled.'
-      );
+    const listings = data.myMessListings.map((value) => ({
+      ...readMyMessListing(value),
+      isOwnedByCurrentUser: true as const,
+    }));
     if (new Set(listings.map((listing) => listing.id)).size !== listings.length)
       throw new MessManagementResponseError(
         'My Mess returned duplicate listing IDs. Please retry.'
@@ -208,25 +195,34 @@ export const messApi = {
     return result;
   },
   async create(input: CreateMessInput): Promise<CreatedMessListing> {
-    let normalized: CreateMessInput;
+    let normalized: CreateMessInput | CreateMessRequestInput;
     try {
-      normalized = normalizeCreateMessInput(input, isMockMode());
+      normalized = isMockMode()
+        ? normalizeCreateMessInput(input, true)
+        : normalizeCreateMessInput(input, false);
     } catch (error) {
       if (error instanceof MessPublicationValidationError)
         throw new GraphQLApiError(error.message, { errorCode: 'VALIDATION_ERROR' });
       throw error;
     }
     const data = await authenticatedMessRequest<
-      { createMessListing: CreatedMessListing },
-      { input: CreateMessInput }
+      { createMessListing: unknown },
+      { input: CreateMessInput | CreateMessRequestInput }
     >(CREATE_MESS_LISTING_MUTATION, { input: normalized });
-    if (!data.createMessListing || !isMessListingId(data.createMessListing.id)) {
+    let listing: ReturnType<typeof readMyMessListing>;
+    try {
+      listing = readMyMessListing(data?.createMessListing);
+      if (
+        listing.dietType === 'ALL' ||
+        (!isMockMode() && listing.postedByRole !== 'MESS_OWNER')
+      ) throw new Error('Invalid publication response.');
+    } catch {
       throw new GraphQLApiError(
         'Invalid publication response. Retry using the same submission key.',
         { errorCode: 'INTERNAL_ERROR' }
       );
     }
-    return data.createMessListing;
+    return { ...listing, dietType: listing.dietType as PostingDietType };
   },
   async search(variables: SearchMessesVariables): Promise<MessSearchListing[]> {
     const data = await authenticatedMessRequest<

@@ -5,7 +5,7 @@ export const NOTIFICATION_AUDIENCES = ['ALL', 'TENANT', 'LISTER'] as const;
 export type NotificationAudience = typeof NOTIFICATION_AUDIENCES[number];
 export const NOTIFICATION_TYPES = [
   'VISIT_REQUEST', 'VISIT_CONFIRMED', 'VISIT_RESPONSE', 'NEW_MESSAGE',
-  'LISTING_UPDATED', 'REPORT_REVIEWED', 'NEW_LISTING_ALERT',
+  'LISTING_UPDATED', 'REPORT_REVIEWED', 'NEW_LISTING_ALERT', 'VISIT_FOLLOWUP',
 ] as const;
 export type NotificationType = typeof NOTIFICATION_TYPES[number];
 export interface Notification {
@@ -16,6 +16,7 @@ export interface Notification {
   body: string;
   listingId: string | null;
   conversationId: string | null;
+  visitId: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -26,7 +27,7 @@ export function normalizeAudience(value: unknown): NotificationAudience {
 export const NOTIFICATIONS_QUERY = `
   query Notifications($audience: NotificationAudience) {
     notifications(audience: $audience) {
-      id audience type title body listingId conversationId isRead createdAt
+      id audience type title body listingId conversationId visitId isRead createdAt
     }
   }
 `;
@@ -92,6 +93,7 @@ export function readNotifications(value: unknown, audience: NotificationAudience
       typeof n.title !== 'string' || n.title.length > 160 || typeof n.body !== 'string' ||
       (n.listingId !== null && !isMessListingId(n.listingId as string)) ||
       (n.conversationId !== null && !isMessListingId(n.conversationId as string)) ||
+      (n.visitId !== null && !isMessListingId(n.visitId as string)) ||
       typeof n.isRead !== 'boolean' || typeof n.createdAt !== 'string' ||
       !/^\d{4}-\d{2}-\d{2}T.*Z$/.test(n.createdAt) ||
       !Number.isFinite(Date.parse(n.createdAt)) || Date.parse(n.createdAt) > previous)
@@ -99,7 +101,7 @@ export function readNotifications(value: unknown, audience: NotificationAudience
     ids.add(n.id as string);
     previous = Date.parse(n.createdAt as string);
     return { id: n.id, audience: n.audience, type: n.type, title: n.title, body: n.body,
-      listingId: n.listingId, conversationId: n.conversationId, isRead: n.isRead,
+      listingId: n.listingId, conversationId: n.conversationId, visitId: n.visitId, isRead: n.isRead,
       createdAt: n.createdAt } as Notification;
   });
 }

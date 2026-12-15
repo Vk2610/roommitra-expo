@@ -12,4 +12,4 @@ export interface Conversation {
   lastMessageAt: string;
 }
 
-export interface HistoryMessage { id:string; conversationId:string; senderUserId:string|null; senderType:'USER'|'SYSTEM'; body:string; visitCard:import('../rooms/visitTypes').VisitRequest|null; isRead:boolean; createdAt:string }
+export interface HistoryMessage { id:string; conversationId:string; senderUserId:string|null; senderType:'USER'|'SYSTEM'; body:string|null; visitCard:import('../rooms/visitTypes').VisitRequest|null; isRead:boolean; createdAt:string }

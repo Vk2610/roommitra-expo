@@ -1,3 +1,4 @@
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -36,7 +37,7 @@ import { normalizeIndianPhone, validateOtp } from '../validation';
 import { PublicImage } from '@/src/components/media/PublicImage';
 import { useMyMessesStore } from '@/src/features/mess/myMessesStore';
 import { useMyListingsStore } from '@/src/features/rooms/myListingsStore';
-import { isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { isGraphQLApiError, assertSessionRevision } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { useFilterStore } from '@/src/store/filterStore';
 import { gray } from '@/src/theme/colors';
@@ -108,9 +109,11 @@ export const ProfileScreen: React.FC = () => {
     setOtpLoading(true);
     try {
       const normalizedPhone = normalizeIndianPhone(user.phone);
+      const revision = getSessionRevision();
       const verified = await authApi.verifyPhoneOtp(normalizedPhone, otp.trim());
+      assertSessionRevision(revision);
       if (verified) {
-        setUser({ ...user, phoneVerified: true });
+        setUser({ ...user, phoneVerified: true }, revision);
         setOtp('');
         setOtpMessage('Phone number verified.');
         void refreshMe().catch(() => {});
@@ -143,7 +146,7 @@ export const ProfileScreen: React.FC = () => {
     try {
       await logout();
       setLogoutModalVisible(false);
-      router.replace('/login');
+      if (!useAuthStore.getState().isAuthenticated) router.replace('/login');
     } finally {
       setLoggingOut(false);
     }

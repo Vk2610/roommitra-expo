@@ -1,5 +1,6 @@
 export type VisitStatus =
   'PENDING' | 'CONFIRMED' | 'ACCEPTED' | 'RESCHEDULE_REQUESTED' | 'CANCELLED' | 'COMPLETED';
+export type VisitOutcome = 'PENDING' | 'JOINED' | 'NOT_JOINED';
 export interface BookVisitVariables {
   listingId: string;
   visitDate: string;
@@ -17,6 +18,7 @@ export interface VisitRequest {
   visitDate: string;
   visitTimeSlot: string;
   status: VisitStatus;
+  outcome: VisitOutcome;
   createdAt: string;
   updatedAt: string;
 }

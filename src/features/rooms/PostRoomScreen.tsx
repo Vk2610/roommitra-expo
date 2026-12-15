@@ -29,7 +29,7 @@ import {
 } from '@/src/components/media/RoomPhotoSection';
 import { VerifiedIcon } from '@/src/components/common/Icons';
 import { formatINR, formatVacancy } from '@/src/lib/currency';
-import { clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
+import { assertSessionRevision, clearGraphqlCache, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
 import { useCityStore } from '@/src/store/cityStore';
 import { useFilterStore } from '@/src/store/filterStore';
@@ -49,7 +49,8 @@ import {
   PRICING_MODE_OPTIONS,
   ROOM_TYPE_OPTIONS,
 } from './postRoomValidation';
-import { roomApi, toRoom } from './roomApi';
+import { readCreatedRoom, roomApi, toRoom } from './roomApi';
+import { getSessionRevision } from '@/src/lib/tokenStorage';
 import { invalidateRoomResources } from './useRoomResource';
 
 const STEP_LABELS: Record<1 | 2 | 3 | 4, string> = {
@@ -201,16 +202,20 @@ export const PostRoomScreen: React.FC = () => {
     setPublishing(true);
     setError(null);
 
+    const revision = getSessionRevision();
+    const publishingUserId = useAuthStore.getState().user?.id ?? null;
     try {
-      const { createRoomListing: created } = await roomApi.createRoomListing({
+      const { createRoomListing: response } = await roomApi.createRoomListing({
         ...validationResult.payload,
         idempotencyKey,
       });
 
+      assertSessionRevision(revision);
+      const created = readCreatedRoom(response, publishingUserId);
+      const mappedRoom = toRoom(created);
+
       hasPublishedRef.current = true;
       submissionKeyRef.current = null;
-
-      const mappedRoom = toRoom(created);
       useFilterStore.setState(state => ({
         listings: [mappedRoom, ...state.listings.filter(item => item.id !== mappedRoom.id)],
       }));

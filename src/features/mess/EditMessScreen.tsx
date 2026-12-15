@@ -102,11 +102,9 @@ export function EditMessScreen({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadRevision, setLoadRevision] = useState(0);
 
-  const suppliedListing = providedListing?.id === resolvedId ? providedListing : null;
   const listing =
     isAuthenticated && session && isMessListingId(resolvedId)
-      ? (suppliedListing ??
-        storeListing ??
+      ? (storeListing ??
         (fetchedListing?.session === session && fetchedListing.data.id === resolvedId
           ? fetchedListing.data
           : null))
@@ -176,19 +174,24 @@ export function EditMessScreen({
       setLoadingListing(true);
       setLoadError(null);
       try {
+        const owned = await messApi.myListings();
+        if (!isCurrent()) return;
+        const member = owned.find((item) => item.id === resolvedId) ?? null;
         let found: MyMessListing | null = null;
-        if (onFetchMess) {
+        if (member && onFetchMess) {
           const response = await onFetchMess(resolvedId);
-          found = response === null ? null : readMyMessListing(response);
+          found = response === null ? null : { ...readMyMessListing(response), isOwnedByCurrentUser: true };
           if (found && found.id !== resolvedId)
             throw new Error('The server returned a different mess listing.');
         } else {
-          const owned = await messApi.myListings();
-          if (!isCurrent()) return;
-          useMyMessesStore.getState().setMesses(owned, session.id, session);
-          found = owned.find((item) => item.id === resolvedId) ?? null;
+          found = member;
         }
         if (isCurrent()) {
+          useMyMessesStore.getState().setMesses(
+            found ? owned : owned.filter((item) => item.id !== resolvedId),
+            session.id,
+            session
+          );
           setFetchedListing(found ? { session, data: found } : null);
           if (!found) setLoadError('Mess listing unavailable or not owned by your account.');
         }
@@ -381,7 +384,7 @@ export function EditMessScreen({
       const confirmed = readUpdatedMessListing(submitted, listing.id, result.input);
       // API 4 omits photos/detail fields and ownership. Preserve them only from the
       // current session's previously verified record, never fabricate an ownership flag.
-      const updated: MyMessListing = { ...readMyMessListing(listing), ...confirmed };
+      const updated: MyMessListing = { ...readMyMessListing(listing), ...confirmed, isOwnedByCurrentUser: true };
 
       const myStore = useMyMessesStore.getState();
       if (myStore.ownerSession !== owner || myStore.ownerSessionKey !== owner.id)
