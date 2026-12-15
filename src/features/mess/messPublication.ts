@@ -1,4 +1,4 @@
-import { isMessListingId, type CreateMessInput } from './types';
+import { isMessListingId, type CreateMessInput, type CreateMessRequestInput } from './types';
 
 export const GRAPHQL_INT_MAX = 2147483647;
 export class MessPublicationValidationError extends Error {}
@@ -21,10 +21,12 @@ export function isHostedMessPhoto(value: string, allowMock: boolean): boolean {
 }
 
 // API 3 documents nonblank text, but no numeric character limits. UI limits remain in the form.
+export function normalizeCreateMessInput(input: CreateMessInput, allowMock: true): CreateMessInput;
+export function normalizeCreateMessInput(input: CreateMessInput, allowMock: false): CreateMessRequestInput;
 export function normalizeCreateMessInput(
   input: CreateMessInput,
   allowMock: boolean
-): CreateMessInput {
+): CreateMessInput | CreateMessRequestInput {
   const requireValue = (condition: unknown, message: string) => {
     if (!condition) throw new MessPublicationValidationError(message);
   };
@@ -40,6 +42,10 @@ export function normalizeCreateMessInput(
   requireValue(
     ['MESS_OWNER', 'CUSTOMER'].includes(input.postedByRole),
     'Select a valid posting role.'
+  );
+  requireValue(
+    allowMock || input.postedByRole === 'MESS_OWNER',
+    'Only Mess Owners can publish mess listings.'
   );
   requireValue(
     ['VEG', 'NON_VEG', 'VEG_AND_NON_VEG'].includes(input.dietType),
@@ -79,8 +85,7 @@ export function normalizeCreateMessInput(
     !phone || /^[6-9]\d{9}$/.test(phone),
     'Enter a valid 10-digit Indian mobile number.'
   );
-  return {
-    postedByRole: input.postedByRole,
+  const request: CreateMessRequestInput = {
     name: text(input.name, 'Mess name'),
     city: text(input.city, 'City'),
     locality: text(input.locality, 'Locality'),
@@ -95,6 +100,7 @@ export function normalizeCreateMessInput(
     photos,
     idempotencyKey: input.idempotencyKey,
   };
+  return allowMock ? { ...request, postedByRole: input.postedByRole } : request;
 }
 
 export function generateMessIdempotencyKey(): string {

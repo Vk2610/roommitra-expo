@@ -93,11 +93,9 @@ export function readUpdatedMessListing(
   };
 }
 
-export function readMyMessListing(value: unknown): MyMessListing {
-  if (!record(value) || typeof value.isOwnedByCurrentUser !== 'boolean')
-    throw new MessManagementResponseError(
-      'My Mess ownership data is missing. Backend support for isOwnedByCurrentUser is required; editing is disabled.'
-    );
+export function readMyMessListing(value: unknown): Omit<MyMessListing, 'isOwnedByCurrentUser'> {
+  if (!record(value))
+    throw new MessManagementResponseError('Invalid My Mess listing. Editing is disabled.');
   const base = readUpdatedMessListing(value);
   if (
     !['mealPlans', 'subscriptionDetails', 'contactPhone'].every(
@@ -133,6 +131,5 @@ export function readMyMessListing(value: unknown): MyMessListing {
         displayOrder: photo.displayOrder,
       }))
       .sort((a, b) => a.displayOrder - b.displayOrder),
-    isOwnedByCurrentUser: value.isOwnedByCurrentUser,
   };
 }

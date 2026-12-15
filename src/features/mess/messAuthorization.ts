@@ -13,7 +13,7 @@ export interface MessPostingAccessResult {
  * an authenticated non-guest user may post a mess listing as a first-time or returning
  * Mess Owner with `postedByRole` fixed to `'MESS_OWNER'` (and no `'CUSTOMER'` option).
  *
- * Existing listing ownership (`isOwnedByCurrentUser`) is enforced separately for editing
+ * Existing listing ownership (derived from current-session My Mess membership) is enforced separately for editing
  * and managing existing mess listings, never as a prerequisite to create a first listing.
  *
  * Note: Authoritative server-side verification/authorization on `createMessListing` remains

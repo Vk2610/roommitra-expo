@@ -1341,7 +1341,7 @@ export async function mockMyMesses(
   return data.messes
     .filter((mess) => data.messOwners[mess.id] === user.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map((mess) => clone({ ...mess, isOwnedByCurrentUser: true }));
+    .map((mess) => clone(mess));
 }
 
 export async function mockUpdateMessListing(
@@ -1405,7 +1405,7 @@ export async function mockUpdateMessListing(
   }
   validate(Object.keys(patch).length > 0, 'No mess changes were provided.');
   Object.assign(mess, patch);
-  return clone({ ...mess, isOwnedByCurrentUser: true });
+  return clone(mess);
 }
 
 export async function mockUpload(

@@ -52,7 +52,8 @@ a full reload, so a hot refresh cannot accidentally reuse a real session underne
   Network/server failures keep the draft and submission key for safe manual retry.
 - My Posts -> Mess and the existing Edit Mess route now use the shared authenticated GraphQL
   path. `myMessListings` delegates to the existing current-user retrieval helper; its query and
-  `isOwnedByCurrentUser` field are proposed additions requiring backend confirmation. The documented
+  response matches the backend; editing ownership is derived from successful current-session
+  `myMessListings` membership. The documented
   scalar `updateMessListing` mutation delegates to the existing edit helper, changing only timings,
   daily rate, monthly tiffin rate and menu highlights. Ownership checks use the active user ID and
   original creator map, never `postedByRole`. Reset restores the original listing records and owners.

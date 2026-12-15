@@ -5,6 +5,7 @@ import {
   type MessSearchListing,
   type SearchMessesVariables,
   type CreateMessInput,
+  type CreateMessRequestInput,
   type CreatedMessListing,
   type MessEnquiry,
   type MessEnquiryVariables,
@@ -15,6 +16,8 @@ import {
 } from './types';
 import { isMockMode } from '@/src/mocks/mockConfig';
 import { normalizeCreateMessInput, MessPublicationValidationError } from './messPublication';
+import { getSessionRevision } from '@/src/lib/tokenStorage';
+import { useAuthStore } from '@/src/store/authStore';
 import { normalizeMessEnquiry } from './messEnquiry';
 import {
   MessManagementResponseError,
@@ -23,14 +26,13 @@ import {
   readUpdatedMessListing,
 } from './messManagement';
 
-// PROPOSED / BACKEND CONFIRMATION REQUIRED: not part of the supplied Phase 4 contract.
 export const MY_MESS_LISTINGS_QUERY = `
   query MyMessListings {
     myMessListings {
       id name city locality postedByRole dietType timings dailyRate monthlyTiffinRate
       menuHighlight mealPlans subscriptionDetails contactPhone avgRating reviewCount
       photos { id imageUrl label uploadedBy displayOrder }
-      createdAt isOwnedByCurrentUser
+      createdAt
     }
   }
 `;
@@ -115,19 +117,28 @@ async function authenticatedMessRequest<TData, TVariables extends object>(
 
 export const messApi = {
   async myListings(): Promise<MyMessListing[]> {
+    const session = useAuthStore.getState();
+    const revision = getSessionRevision();
+    if (!session.isAuthenticated || !session.user)
+      throw new GraphQLApiError('Please log in to view your mess listings.', { errorCode: 'UNAUTHENTICATED' });
     const data = await authenticatedMessRequest<{ myMessListings: unknown }, Record<string, never>>(
       MY_MESS_LISTINGS_QUERY,
       {}
     );
+    if (
+      revision !== getSessionRevision() ||
+      !useAuthStore.getState().isAuthenticated ||
+      useAuthStore.getState().user !== session.user
+    )
+      throw new MessManagementResponseError('Session changed. Reload your mess listings.');
     if (!Array.isArray(data?.myMessListings))
       throw new MessManagementResponseError(
-        'Invalid My Mess response. Backend support for myMessListings and isOwnedByCurrentUser is required.'
+        'Invalid My Mess response. Editing is disabled.'
       );
-    const listings = data.myMessListings.map(readMyMessListing);
-    if (listings.some((listing) => listing.isOwnedByCurrentUser !== true))
-      throw new MessManagementResponseError(
-        'My Mess returned a listing without confirmed ownership. Editing is disabled.'
-      );
+    const listings = data.myMessListings.map((value) => ({
+      ...readMyMessListing(value),
+      isOwnedByCurrentUser: true as const,
+    }));
     if (new Set(listings.map((listing) => listing.id)).size !== listings.length)
       throw new MessManagementResponseError(
         'My Mess returned duplicate listing IDs. Please retry.'
@@ -183,9 +194,11 @@ export const messApi = {
     return result;
   },
   async create(input: CreateMessInput): Promise<CreatedMessListing> {
-    let normalized: CreateMessInput;
+    let normalized: CreateMessInput | CreateMessRequestInput;
     try {
-      normalized = normalizeCreateMessInput(input, isMockMode());
+      normalized = isMockMode()
+        ? normalizeCreateMessInput(input, true)
+        : normalizeCreateMessInput(input, false);
     } catch (error) {
       if (error instanceof MessPublicationValidationError)
         throw new GraphQLApiError(error.message, { errorCode: 'VALIDATION_ERROR' });
@@ -193,7 +206,7 @@ export const messApi = {
     }
     const data = await authenticatedMessRequest<
       { createMessListing: CreatedMessListing },
-      { input: CreateMessInput }
+      { input: CreateMessInput | CreateMessRequestInput }
     >(CREATE_MESS_LISTING_MUTATION, { input: normalized });
     if (!data.createMessListing || !isMessListingId(data.createMessListing.id)) {
       throw new GraphQLApiError(
