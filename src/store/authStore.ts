@@ -1,12 +1,15 @@
 import { create } from 'zustand';
 import { authApi } from '@/src/features/auth/api/authApi';
 import type { AuthPayload, UserProfile } from '@/src/features/auth/types';
-import { assertSessionRevision, clearGraphqlCache, isAuthenticationFailure } from '@/src/lib/graphqlClient';
+import { assertSessionRevision, clearGraphqlCache, isAuthenticationFailure, isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { clearAllSensitiveDrafts } from '@/src/lib/mediaPickers';
 import { getSessionRevision, tokenStorage } from '@/src/lib/tokenStorage';
 import { isMockMode } from '../mocks/mockConfig';
 
 type SessionRecoveryTarget = 'welcome' | 'login' | null;
+const transientHydrationFailure = (error: unknown): boolean =>
+  isGraphQLApiError(error) &&
+  (error.isNetworkError || (error.httpStatus ?? 0) >= 500 || error.errorCode === 'INTERNAL_ERROR');
 
 interface AuthState {
   isAuthenticated: boolean;
@@ -59,35 +62,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return;
     }
 
-    try {
-      const user = await authApi.me({ skipUnauthenticatedHandler: true });
-      if (revision !== getSessionRevision()) return;
-      set({
-        user,
-        isAuthenticated: true,
-        isGuest: false,
-        isHydrated: true,
-        sessionRecoveryTarget: null,
-      });
-    } catch (error) {
-      if (revision !== getSessionRevision()) return;
-      if (isAuthenticationFailure(error)) {
-        const clearing = get().clearSessionLocal('login');
-        const clearedRevision = getSessionRevision();
-        await clearing;
-        if (clearedRevision !== getSessionRevision()) return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const user = await authApi.me({ skipUnauthenticatedHandler: true });
+        if (revision !== getSessionRevision()) return;
         set({
-          user: null,
-          isAuthenticated: false,
+          user,
+          isAuthenticated: true,
           isGuest: false,
           isHydrated: true,
-          sessionRecoveryTarget: 'login',
+          sessionRecoveryTarget: null,
         });
         return;
+      } catch (error) {
+        if (revision !== getSessionRevision()) return;
+        if (isAuthenticationFailure(error)) {
+          const clearing = get().clearSessionLocal('login');
+          const clearedRevision = getSessionRevision();
+          await clearing;
+          if (clearedRevision !== getSessionRevision()) return;
+          set({
+            user: null,
+            isAuthenticated: false,
+            isGuest: false,
+            isHydrated: true,
+            sessionRecoveryTarget: 'login',
+          });
+          return;
+        }
+        if (attempt === 0 && transientHydrationFailure(error)) {
+          await new Promise<void>(resolve => setTimeout(resolve, 500));
+          if (revision !== getSessionRevision()) return;
+          continue;
+        }
+        // A permission/network/server error cannot authenticate the stored user.
+        // Keep the credentials for a later explicit login or app restart.
+        set({ isHydrated: true, sessionRecoveryTarget: get().isAuthenticated ? null : 'welcome' });
+        return;
       }
-
-      // A permission/network error is not evidence that the stored token expired.
-      set({ isHydrated: true, sessionRecoveryTarget: get().isAuthenticated ? null : 'welcome' });
     }
   },
 
@@ -143,13 +155,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    const revision = getSessionRevision();
+    const hasSession = get().isAuthenticated && !get().isGuest;
+    const capturedToken = hasSession ? tokenStorage.captureAccessTokenForLogout() : Promise.resolve(null);
+    const clearing = get().clearSessionLocal('login');
+    void clearing.catch(() => {});
+    const clearedRevision = getSessionRevision();
     try {
-      await authApi.logout();
+      const accessToken = await capturedToken;
+      if (accessToken && !isMockMode() && clearedRevision === getSessionRevision())
+        await authApi.logout(accessToken);
     } catch {
       // Logout must still succeed locally even if the network/backend is unreachable.
     } finally {
-      if (revision === getSessionRevision()) await get().clearSessionLocal('login');
+      await clearing;
     }
   },
 

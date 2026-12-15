@@ -154,10 +154,11 @@ export const authApi = {
     return data.verifyPhoneOtp;
   },
 
-  async logout(): Promise<boolean> {
+  async logout(accessTokenOverride?: string): Promise<boolean> {
     const data = await graphqlRequest<{ logout: boolean }>(LOGOUT_MUTATION, undefined, {
       requiresAuth: true,
       skipUnauthenticatedHandler: true,
+      accessTokenOverride,
     });
     return data.logout;
   },

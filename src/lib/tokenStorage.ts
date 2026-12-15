@@ -69,6 +69,16 @@ function notifyTokenChanges(): void {
 }
 
 export const tokenStorage = {
+  captureAccessTokenForLogout(): Promise<string | null> {
+    // Reserve a read before clearTokens enters the queue, without delaying local invalidation.
+    const captured = tokenWrites.then(async () => {
+      if (isMockMode()) return (await import('../mocks/mockAuth')).mockTokens.access();
+      assertRealSessionSafe();
+      return cachedAccessToken ?? getItem(ACCESS_TOKEN_KEY);
+    });
+    tokenWrites = captured.then(() => {}, () => {});
+    return captured;
+  },
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
     const revision = ++sessionRevision;
     return writeTokens(async () => {

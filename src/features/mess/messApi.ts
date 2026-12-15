@@ -6,6 +6,7 @@ import {
   type SearchMessesVariables,
   type CreateMessInput,
   type CreateMessRequestInput,
+  type PostingDietType,
   type CreatedMessListing,
   type MessEnquiry,
   type MessEnquiryVariables,
@@ -205,16 +206,23 @@ export const messApi = {
       throw error;
     }
     const data = await authenticatedMessRequest<
-      { createMessListing: CreatedMessListing },
+      { createMessListing: unknown },
       { input: CreateMessInput | CreateMessRequestInput }
     >(CREATE_MESS_LISTING_MUTATION, { input: normalized });
-    if (!data.createMessListing || !isMessListingId(data.createMessListing.id)) {
+    let listing: ReturnType<typeof readMyMessListing>;
+    try {
+      listing = readMyMessListing(data?.createMessListing);
+      if (
+        listing.dietType === 'ALL' ||
+        (!isMockMode() && listing.postedByRole !== 'MESS_OWNER')
+      ) throw new Error('Invalid publication response.');
+    } catch {
       throw new GraphQLApiError(
         'Invalid publication response. Retry using the same submission key.',
         { errorCode: 'INTERNAL_ERROR' }
       );
     }
-    return data.createMessListing;
+    return { ...listing, dietType: listing.dietType as PostingDietType };
   },
   async search(variables: SearchMessesVariables): Promise<MessSearchListing[]> {
     const data = await authenticatedMessRequest<

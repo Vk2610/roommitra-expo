@@ -111,6 +111,7 @@ export interface GraphQLRequestOptions {
   requiresAuth?: boolean;
   skipUnauthenticatedHandler?: boolean;
   cacheKey?: string;
+  accessTokenOverride?: string;
 }
 
 export async function graphqlRequest<
@@ -121,7 +122,7 @@ export async function graphqlRequest<
   variables?: TVariables,
   options: GraphQLRequestOptions = {},
 ): Promise<TData> {
-  const { requiresAuth = false, skipUnauthenticatedHandler = false, cacheKey } = options;
+  const { requiresAuth = false, skipUnauthenticatedHandler = false, cacheKey, accessTokenOverride } = options;
   const revision = getSessionRevision();
   try {
 
@@ -152,7 +153,7 @@ export async function graphqlRequest<
 
   if (requiresAuth) {
     // Only the short-lived accessToken may ever be sent in Authorization; never send refreshToken.
-    const accessToken = await tokenStorage.getAccessToken();
+    const accessToken = accessTokenOverride ?? await tokenStorage.getAccessToken();
     assertSessionRevision(revision);
     if (!accessToken || accessToken.startsWith('roommitra-dev-mock-')) {
       throw new GraphQLApiError('Your session has expired. Please log in again.', {
