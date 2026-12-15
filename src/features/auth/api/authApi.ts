@@ -67,6 +67,12 @@ const UPDATE_PROFILE_MUTATION = `
   }
 `;
 
+const REQUEST_PHONE_OTP_MUTATION = `
+  mutation RequestPhoneOtp($phone: String) {
+    requestPhoneOtp(phone: $phone)
+  }
+`;
+
 const VERIFY_PHONE_OTP_MUTATION = `
   mutation VerifyPhoneOtp($phone: String!, $otp: String!) {
     verifyPhoneOtp(phone: $phone, otp: $otp)
@@ -82,6 +88,12 @@ const LOGOUT_MUTATION = `
 const REQUEST_ACCOUNT_DELETION_MUTATION = `
   mutation RequestAccountDeletion($reason: String) {
     requestAccountDeletion(reason: $reason)
+  }
+`;
+
+const DELETE_MY_ACCOUNT_MUTATION = `
+  mutation DeleteMyAccount($password: String!, $reason: String) {
+    deleteMyAccount(password: $password, reason: $reason)
   }
 `;
 
@@ -145,6 +157,16 @@ export const authApi = {
     return data.updateProfile;
   },
 
+  async requestPhoneOtp(phone?: string): Promise<boolean> {
+    const variables = phone?.trim() ? { phone: phone.trim() } : {};
+    const data = await graphqlRequest<{ requestPhoneOtp: boolean }, { phone?: string }>(
+      REQUEST_PHONE_OTP_MUTATION,
+      variables,
+      { requiresAuth: true },
+    );
+    return data.requestPhoneOtp;
+  },
+
   async verifyPhoneOtp(phone: string, otp: string): Promise<boolean> {
     const data = await graphqlRequest<{ verifyPhoneOtp: boolean }, { phone: string; otp: string }>(
       VERIFY_PHONE_OTP_MUTATION,
@@ -171,6 +193,17 @@ export const authApi = {
       { requiresAuth: true },
     );
     return data.requestAccountDeletion;
+  },
+
+  async deleteMyAccount(password: string, reason?: string): Promise<boolean> {
+    const variables: { password: string; reason?: string } = { password };
+    if (reason?.trim()) variables.reason = reason.trim();
+
+    const data = await graphqlRequest<
+      { deleteMyAccount: boolean },
+      { password: string; reason?: string }
+    >(DELETE_MY_ACCOUNT_MUTATION, variables, { requiresAuth: true });
+    return data.deleteMyAccount;
   },
 
   async requestPasswordReset(email: string): Promise<boolean> {
