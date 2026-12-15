@@ -17,7 +17,7 @@ export function mapHistory(messages: HistoryMessage[], userId: string): ChatThre
       id: m.id,
       kind: m.senderType === 'SYSTEM' ? 'SYSTEM' : outgoing ? 'OUTGOING' : 'INCOMING',
       senderId: m.senderUserId ?? undefined,
-      content: m.body,
+      content: m.body ?? '',
       timestamp: new Date(m.createdAt).toLocaleTimeString('en-IN', {
         timeZone: 'Asia/Kolkata',
         hour: '2-digit',
@@ -31,7 +31,7 @@ export function mapHistory(messages: HistoryMessage[], userId: string): ChatThre
       visitEvent:
         m.senderType === 'SYSTEM' && m.visitCard
           ? {
-              heading: m.body,
+              heading: m.body ?? '',
               propertyTitle: m.visitCard.propertyTitle,
               locality: m.visitCard.locality,
               visitDateLabel: visitDateLabel(m.visitCard.visitDate),

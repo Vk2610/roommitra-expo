@@ -858,7 +858,7 @@ function bookMockVisit(input: BookVisitVariables): VisitBookingPayload {
  if(!conversation){conversation={id:uuid(),listingId:room.id,participantIds:[user.id,owner]};data.conversations.push(conversation);}
  conversation.hasVisitRequest=true;conversation.visitStatus='PENDING';
  const now=new Date().toISOString();
- const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,createdAt:now,updatedAt:now};
+ const visit={id:uuid(),listingId:room.id,propertyTitle:room.title,locality:room.locality,visitorUserId:user.id,visitorName:user.name,listerUserId:owner,visitDate:input.visitDate,visitTimeSlot:input.visitTimeSlot,status:'PENDING' as const,outcome:'PENDING' as const,createdAt:now,updatedAt:now};
  const result={conversationId:conversation.id,nextStepsMessage:'Your visit request has been sent to the lister. Acceptance is pending.',visit};
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:'Visit requested',visitCard:clone(visit),read:false,createdAt:now};
  data.visits.push(visit);recordMockSystemMessage(message);
@@ -880,6 +880,30 @@ function updateMockVisit(visitId: unknown, action: unknown, cancel = false) {
  conversation.hasVisitRequest=true;conversation.visitStatus=latest.status;
  const message={id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM' as const,text:`Visit status: ${visit.status}`,visitCard:clone(visit),read:false,createdAt:visit.updatedAt};
  recordMockSystemMessage(message);
+ return clone(visit);
+}
+
+function confirmMockVisitOutcome(visitId: unknown, joined: unknown, markListingCompleted: unknown) {
+ validate(isUuid(visitId) && typeof joined === 'boolean' && (markListingCompleted === undefined || typeof markListingCompleted === 'boolean'), 'Invalid visit outcome request.');
+ const data = db(), user = currentUser(), visit = data.visits.find(v => v.id === visitId);
+ if (!visit) fail('NOT_FOUND', 'Visit request not found.');
+ if (visit.listerUserId !== user.id) fail('FORBIDDEN', 'Only the property lister can confirm visit outcome.');
+ validate(visit.status !== 'CANCELLED' && visit.status !== 'COMPLETED', 'This visit is already closed.');
+ const markFull = markListingCompleted === true;
+ if (joined || markFull) {
+   const room = data.rooms.find(r => r.id === visit.listingId);
+   if (!room) fail('NOT_FOUND', 'Room listing not found.');
+   room.availableOccupancy = markFull ? 0 : Math.max(0, room.availableOccupancy - 1);
+   occupancy(room);
+ }
+ visit.status = 'COMPLETED';
+ visit.outcome = joined || markFull ? 'JOINED' : 'NOT_JOINED';
+ visit.updatedAt = new Date().toISOString();
+ const conversation = data.conversations.find(c => c.listingId === visit.listingId && c.participantIds.includes(visit.visitorUserId) && c.participantIds.includes(visit.listerUserId));
+ if (!conversation) fail('INTERNAL_ERROR', 'Visit conversation unavailable.');
+ conversation.hasVisitRequest = true;
+ conversation.visitStatus = visit.status;
+ recordMockSystemMessage({id:uuid(),conversationId:conversation.id,senderId:'',senderType:'SYSTEM',text:visit.outcome === 'JOINED' ? 'Lister confirmed move-in.' : 'Visit completed without move-in.',visitCard:clone(visit),read:false,createdAt:visit.updatedAt});
  return clone(visit);
 }
 
@@ -1283,6 +1307,7 @@ export async function mockGraphql(
     case 'myScheduledVisits': result = empty ? [] : data.visits.filter(v=>[v.visitorUserId,v.listerUserId].includes(currentUser().id)).sort((a,b)=>b.visitDate.localeCompare(a.visitDate)||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id)); break;
     case 'respondToVisit': result = empty ? null : updateMockVisit(v.visitId,v.action); break;
     case 'cancelVisit': result = empty ? null : updateMockVisit(v.visitId,undefined,true); break;
+    case 'confirmVisitOutcome': result = empty ? null : confirmMockVisitOutcome(v.visitId,v.joined,v.markListingCompleted); break;
     case 'bookVisit': result = empty ? null : bookMockVisit(v as unknown as BookVisitVariables); break;
     case 'createMessListing': result = createMess(v.input as CreateMessInput); break;
     case 'enquireMess': result = empty ? null : enquireMess(v as unknown as MessEnquiryVariables); break;

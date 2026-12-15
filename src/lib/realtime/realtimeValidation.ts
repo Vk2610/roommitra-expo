@@ -20,7 +20,7 @@ export function parseEvent<K extends keyof RealtimeEvents>(
         !uuid(v.id as string) ||
         !uuid(v.conversationId as string) ||
         !['USER', 'SYSTEM'].includes(v.senderType as string) ||
-        typeof v.body !== 'string' ||
+        (v.body !== null && typeof v.body !== 'string') ||
         typeof v.isRead !== 'boolean' ||
         !timestamp(v.createdAt)
       )

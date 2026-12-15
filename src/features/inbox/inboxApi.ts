@@ -42,7 +42,7 @@ async function request<T>(query: string, variables: object): Promise<T> {
   if (!owner || !useAuthStore.getState().isAuthenticated) throw new Error('Please log in.');
   return graphqlRequest<T, object>(query, variables, { requiresAuth: true });
 }
-export const CONVERSATION_MESSAGES_QUERY = `query ConversationMessages($conversationId: ID!, $limit: Int) { conversationMessages(conversationId: $conversationId, limit: $limit) { id conversationId senderUserId senderType body isRead createdAt visitCard { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt } } }`;
+export const CONVERSATION_MESSAGES_QUERY = `query ConversationMessages($conversationId: ID!, $limit: Int) { conversationMessages(conversationId: $conversationId, limit: $limit) { id conversationId senderUserId senderType body isRead createdAt visitCard { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt outcome } } }`;
 export const inboxApi = {
   async messages(conversationId: string, limit = 50): Promise<HistoryMessage[]> {
     if (!isMessListingId(conversationId) || !Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -58,7 +58,7 @@ export const inboxApi = {
         !isMessListingId(v.id) ||
         v.conversationId !== conversationId ||
         !['USER', 'SYSTEM'].includes(v.senderType) ||
-        typeof v.body !== 'string' ||
+        (v.body !== null && typeof v.body !== 'string') ||
         typeof v.isRead !== 'boolean' ||
         typeof v.createdAt !== 'string' ||
         !Number.isFinite(Date.parse(v.createdAt)) ||

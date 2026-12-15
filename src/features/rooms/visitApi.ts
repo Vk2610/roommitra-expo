@@ -6,13 +6,14 @@ import { validateBooking } from './visitValidation';
 import type { BookVisitVariables, VisitBookingPayload, VisitRequest } from './visitTypes';
 export const BOOK_VISIT_MUTATION = `mutation BookVisit($listingId: ID!, $visitDate: String!, $visitTimeSlot: String!, $idempotencyKey: String!) {
  bookVisit(listingId: $listingId, visitDate: $visitDate, visitTimeSlot: $visitTimeSlot, idempotencyKey: $idempotencyKey) {
- conversationId nextStepsMessage visit { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt }
+ conversationId nextStepsMessage visit { id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt outcome }
  } }`;
 export const VISIT_FIELDS =
-  'id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt';
+  'id listingId propertyTitle locality visitorUserId visitorName listerUserId visitDate visitTimeSlot status createdAt updatedAt outcome';
 export const MY_SCHEDULED_VISITS_QUERY = `query MyScheduledVisits { myScheduledVisits { ${VISIT_FIELDS} } }`;
 export const RESPOND_TO_VISIT_MUTATION = `mutation RespondToVisit($visitId: ID!, $action: VisitAction!) { respondToVisit(visitId: $visitId, action: $action) { ${VISIT_FIELDS} } }`;
 export const CANCEL_VISIT_MUTATION = `mutation CancelVisit($visitId: ID!) { cancelVisit(visitId: $visitId) { ${VISIT_FIELDS} } }`;
+export const CONFIRM_VISIT_OUTCOME_MUTATION = `mutation ConfirmVisitOutcome($visitId: ID!, $joined: Boolean!, $markListingCompleted: Boolean = false) { confirmVisitOutcome(visitId: $visitId, joined: $joined, markListingCompleted: $markListingCompleted) { ${VISIT_FIELDS} } }`;
 export function readVisit(value: unknown): VisitRequest {
   const v = value as VisitRequest;
   if (
@@ -42,6 +43,7 @@ export function readVisit(value: unknown): VisitRequest {
       'CANCELLED',
       'COMPLETED',
     ].includes(v.status) ||
+    !['PENDING', 'JOINED', 'NOT_JOINED'].includes(v.outcome) ||
     !Number.isFinite(Date.parse(v.createdAt)) ||
     !Number.isFinite(Date.parse(v.updatedAt))
   )
@@ -100,6 +102,21 @@ export const visitApi = {
     useInboxResource.getState().invalidate();
     return updated;
   },
+  async confirmVisitOutcome(
+    visitId: string,
+    joined: boolean,
+    markListingCompleted = false
+  ): Promise<VisitRequest> {
+    if (!isMessListingId(visitId) || typeof joined !== 'boolean' || typeof markListingCompleted !== 'boolean')
+      throw new Error('Invalid visit outcome request.');
+    const data = await visitRequest<{ confirmVisitOutcome: unknown }>(
+      CONFIRM_VISIT_OUTCOME_MUTATION,
+      { visitId, joined, markListingCompleted }
+    );
+    const updated = ownVisit(data?.confirmVisitOutcome, visitId);
+    useInboxResource.getState().invalidate();
+    return updated;
+  },
   async book(input: BookVisitVariables): Promise<VisitBookingPayload> {
     validateBooking(input);
     const owner = useAuthStore.getState().user;
@@ -129,6 +146,7 @@ export const visitApi = {
         'CANCELLED',
         'COMPLETED',
       ].includes(visit.status) ||
+      !['PENDING', 'JOINED', 'NOT_JOINED'].includes(visit.outcome) ||
       !['propertyTitle', 'locality', 'visitorName'].every(
         (key) => typeof visit[key as keyof typeof visit] === 'string'
       ) ||
