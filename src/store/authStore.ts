@@ -30,7 +30,7 @@ interface AuthState {
   setSessionNotice: (notice: string | null) => void;
   clearSessionLocal: (recoveryTarget?: SessionRecoveryTarget) => Promise<void>;
   logout: () => Promise<void>;
-  deleteAccount: (reason?: string) => Promise<boolean>;
+  deleteAccount: (password: string, reason?: string) => Promise<boolean>;
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -171,9 +171,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  deleteAccount: async reason => {
+  deleteAccount: async (password, reason) => {
     const revision = getSessionRevision();
-    const deleted = await authApi.requestAccountDeletion(reason);
+    const deleted = await authApi.deleteMyAccount(password, reason);
     assertSessionRevision(revision);
     if (deleted) {
       await get().clearSessionLocal('login');

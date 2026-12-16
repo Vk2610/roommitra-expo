@@ -1,8 +1,18 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, KeyRound, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Trash2 } from 'lucide-react-native';
 import { ProfileMenuSection } from '@/src/features/auth/components/profile/ProfileMenuSection';
 import { isGraphQLApiError } from '@/src/lib/graphqlClient';
 import { useAuthStore } from '@/src/store/authStore';
@@ -13,17 +23,33 @@ export default function PrivacySecurityScreen() {
   const deleteAccount = useAuthStore(s => s.deleteAccount);
 
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [showDeletePassword, setShowDeletePassword] = useState(false);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
+  const openDeleteModal = () => {
+    setDeletePassword('');
+    setShowDeletePassword(false);
+    setDeleteReason('');
+    setDeleteError('');
+    setDeleteModalVisible(true);
+  };
+
   const handleDeleteAccount = async () => {
     if (deleting) return;
+    if (!deletePassword) {
+      setDeleteError('Please enter your current password to confirm.');
+      return;
+    }
+
     setDeleteError('');
     setDeleting(true);
     try {
-      const deleted = await deleteAccount(deleteReason.trim() || undefined);
+      const deleted = await deleteAccount(deletePassword, deleteReason.trim() || undefined);
       if (deleted) {
+        setDeletePassword('');
         setDeleteModalVisible(false);
         if (!useAuthStore.getState().isAuthenticated) router.replace('/login');
       } else {
@@ -47,7 +73,7 @@ export default function PrivacySecurityScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <Pressable style={[styles.backBtn]} onPress={() => router.back()} accessibilityRole="button">
+        <Pressable style={styles.backBtn} onPress={() => router.back()} accessibilityRole="button">
           <View>
             <ArrowLeft size={18} color={gray[900]} />
           </View>
@@ -80,14 +106,10 @@ export default function PrivacySecurityScreen() {
             {
               key: 'delete-account',
               label: 'Delete Account',
-              subtitle: 'Schedule account deletion',
+              subtitle: 'Permanently delete your account and listings',
               icon: <Trash2 size={17} color="#B91C1C" />,
               danger: true,
-              onPress: () => {
-                setDeleteReason('');
-                setDeleteError('');
-                setDeleteModalVisible(true);
-              },
+              onPress: openDeleteModal,
             },
           ]}
         />
@@ -101,13 +123,47 @@ export default function PrivacySecurityScreen() {
           if (!deleting) setDeleteModalVisible(false);
         }}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Delete your account?</Text>
+            <Text style={styles.modalTitle}>Permanently delete account?</Text>
             <Text style={styles.modalBody}>
-              Your account will be scheduled for deletion and future logins will be blocked. You can
-              optionally share a reason below.
+              This will permanently remove your profile, hide your active room and mess listings,
+              cancel pending visits, and sign you out of all devices. Enter your current password to
+              confirm.
             </Text>
+
+            <View style={styles.passwordWrap}>
+              <TextInput
+                value={deletePassword}
+                onChangeText={text => {
+                  setDeletePassword(text);
+                  if (deleteError) setDeleteError('');
+                }}
+                placeholder="Current password"
+                placeholderTextColor={gray[500]}
+                style={styles.passwordInput}
+                secureTextEntry={!showDeletePassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!deleting}
+              />
+              <Pressable
+                style={styles.eyeBtn}
+                onPress={() => setShowDeletePassword(prev => !prev)}
+                accessibilityRole="button"
+                accessibilityLabel={showDeletePassword ? 'Hide password' : 'Show password'}
+              >
+                {showDeletePassword ? (
+                  <EyeOff size={17} color={gray[600]} />
+                ) : (
+                  <Eye size={17} color={gray[600]} />
+                )}
+              </Pressable>
+            </View>
+
             <TextInput
               value={deleteReason}
               onChangeText={setDeleteReason}
@@ -116,8 +172,11 @@ export default function PrivacySecurityScreen() {
               style={styles.reasonInput}
               multiline
               maxLength={240}
+              editable={!deleting}
             />
+
             {deleteError ? <Text style={styles.errorText}>{deleteError}</Text> : null}
+
             <View style={styles.modalActions}>
               <Pressable
                 style={[styles.modalCancelBtn, deleting && styles.disabledBtn]}
@@ -127,15 +186,20 @@ export default function PrivacySecurityScreen() {
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </Pressable>
               <Pressable
-                style={[styles.modalConfirmBtn, deleting && styles.disabledBtn]}
-                disabled={deleting}
+                style={[
+                  styles.modalConfirmBtn,
+                  (deleting || !deletePassword) && styles.disabledBtn,
+                ]}
+                disabled={deleting || !deletePassword}
                 onPress={handleDeleteAccount}
               >
-                <Text style={styles.modalConfirmText}>{deleting ? 'Deleting...' : 'Delete'}</Text>
+                <Text style={styles.modalConfirmText}>
+                  {deleting ? 'Deleting...' : 'Delete Forever'}
+                </Text>
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );
@@ -180,6 +244,28 @@ const styles = StyleSheet.create({
   },
   modalTitle: { fontSize: 18, fontWeight: '800', color: gray[900] },
   modalBody: { fontSize: 13.5, lineHeight: 20, color: gray[600] },
+  passwordWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: gray[300],
+    backgroundColor: gray[50],
+    paddingLeft: 12,
+    paddingRight: 8,
+    height: 46,
+  },
+  passwordInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: gray[900],
+    paddingVertical: 8,
+  },
+  eyeBtn: {
+    padding: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   reasonInput: {
     minHeight: 72,
     borderRadius: 12,

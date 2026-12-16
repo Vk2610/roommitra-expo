@@ -85,11 +85,11 @@ const LOGOUT_MUTATION = `
   }
 `;
 
-const REQUEST_ACCOUNT_DELETION_MUTATION = `
+/*const REQUEST_ACCOUNT_DELETION_MUTATION = `
   mutation RequestAccountDeletion($reason: String) {
     requestAccountDeletion(reason: $reason)
   }
-`;
+`;*/
 
 const DELETE_MY_ACCOUNT_MUTATION = `
   mutation DeleteMyAccount($password: String!, $reason: String) {
@@ -185,7 +185,7 @@ export const authApi = {
     return data.logout;
   },
 
-  async requestAccountDeletion(reason?: string): Promise<boolean> {
+  /*async requestAccountDeletion(reason?: string): Promise<boolean> {
     const variables = reason?.trim() ? { reason: reason.trim() } : {};
     const data = await graphqlRequest<{ requestAccountDeletion: boolean }, { reason?: string }>(
       REQUEST_ACCOUNT_DELETION_MUTATION,
@@ -193,18 +193,8 @@ export const authApi = {
       { requiresAuth: true },
     );
     return data.requestAccountDeletion;
-  },
+  },*/
 
-  async deleteMyAccount(password: string, reason?: string): Promise<boolean> {
-    const variables: { password: string; reason?: string } = { password };
-    if (reason?.trim()) variables.reason = reason.trim();
-
-    const data = await graphqlRequest<
-      { deleteMyAccount: boolean },
-      { password: string; reason?: string }
-    >(DELETE_MY_ACCOUNT_MUTATION, variables, { requiresAuth: true });
-    return data.deleteMyAccount;
-  },
 
   async requestPasswordReset(email: string): Promise<boolean> {
     const data = await graphqlRequest<{ requestPasswordReset: boolean }, { email: string }>(
@@ -221,4 +211,18 @@ export const authApi = {
     >(RESET_PASSWORD_MUTATION, { email, otp, newPassword });
     return data.resetPassword;
   },
+  async deleteMyAccount(password: string, reason?: string): Promise<boolean> {
+    const variables: { password: string; reason?: string } = { password };
+    if (reason?.trim()) variables.reason = reason.trim();
+
+    const data = await graphqlRequest<
+      { deleteMyAccount: boolean },
+      { password: string; reason?: string }
+    >(DELETE_MY_ACCOUNT_MUTATION, variables, {
+      requiresAuth: true,
+      skipUnauthenticatedHandler: true,
+    });
+    return data.deleteMyAccount;
+  },
+
 };
